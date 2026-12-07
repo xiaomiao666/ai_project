@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personal-knowledge-base-api"
+version = "0.1.0"
+description = "FastAPI backend for the personal knowledge base"
+requires-python = ">=3.12"
+dependencies = [
+    "asyncmy>=0.2,<0.3",
+    "alembic>=1.14,<2",
+    "python-multipart>=0.0.12,<0.1",
+    "fastapi>=0.115,<0.116",
+    "pydantic-settings>=2.6,<3",
+    "pymilvus>=2.5,<3",
+    "sqlalchemy[asyncio]>=2.0,<2.1",
+    "uvicorn[standard]>=0.30,<0.35",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.27,<0.29",
+    "pytest>=8.0,<9.0",
+    "pytest-asyncio>=0.24,<1",
+    "ruff>=0.8,<0.10",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+\n

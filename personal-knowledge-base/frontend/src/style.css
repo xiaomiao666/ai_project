@@ -1,0 +1,56 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Serif+SC:wght@400;500;600&display=swap');
+
+:root {
+  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  color: #25362e;
+  background: #f6f7f3;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  --green: #345c49;
+  --muted: #89948d;
+  --line: #e7eae4;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input { font: inherit; }
+.layout { width: min(1080px, calc(100% - 64px)); margin: 0 auto; }
+.topbar { height: 82px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+.brand { display: flex; align-items: center; gap: 11px; color: #263a30; font-weight: 700; text-decoration: none; }
+.brand-mark { width: 31px; height: 31px; display: grid; place-items: center; color: white; background: var(--green); border-radius: 9px; font-family: 'Noto Serif SC', serif; }
+.phase { color: var(--muted); font-size: 13px; }
+.intro { padding: 70px 0 57px; }
+.eyebrow { margin: 0 0 13px; color: #738578; font-size: 10px; font-weight: 700; letter-spacing: .17em; }
+h1 { margin: 0; font-family: 'Noto Serif SC', Georgia, serif; font-size: clamp(34px, 5vw, 52px); font-weight: 500; line-height: 1.38; letter-spacing: -.07em; }
+h1 em { color: #527661; font-style: normal; }
+.subhead { margin: 16px 0 0; color: #7c8981; font-size: 14px; }
+.library { padding: 29px 31px 20px; border: 1px solid #e5e9e2; border-radius: 13px; background: rgba(255,255,255,.8); box-shadow: 0 14px 36px #304a3710; }
+.section-heading { display: flex; justify-content: space-between; align-items: center; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.section-heading .eyebrow { margin-bottom: 6px; }
+h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.count { margin-left: 5px; color: #89958d; font-size: 13px; font-weight: 400; }
+.upload-button { position: relative; padding: 10px 15px; color: white; background: var(--green); border-radius: 7px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s; }
+.upload-button:hover { background: #274936; }
+.upload-button.disabled { opacity: .7; cursor: wait; }
+.upload-button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.empty { min-height: 215px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; color: #8b968f; font-size: 13px; }
+.empty strong { color: #46584d; font-size: 14px; }
+.empty-icon { width: 40px; height: 40px; margin-bottom: 3px; display: grid; place-items: center; border: 1px solid #dce6de; border-radius: 50%; color: #577966; font-size: 21px; }
+.document-row { display: flex; min-height: 73px; align-items: center; gap: 14px; border-bottom: 1px solid #eef0ec; }
+.file-icon { flex: 0 0 39px; height: 43px; display: grid; place-items: center; border-radius: 6px; background: #edf2ed; color: #54705d; font-size: 10px; font-weight: 700; }
+.file-icon.pdf { color: #a75c4e; background: #f8eeeb; }
+.file-icon.docx { color: #5574a0; background: #eef2f8; }
+.doc-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.doc-info strong { overflow: hidden; color: #34443a; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.doc-info span { color: #98a199; font-size: 11px; }
+.status { color: #839084; font-size: 11px; white-space: nowrap; }
+.status i { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #c8a86b; vertical-align: 1px; }
+.delete-button { padding: 6px 9px; border: 0; background: transparent; color: #a0a8a2; font-size: 12px; cursor: pointer; }
+.delete-button:hover { color: #a64e42; }
+.footnote { margin: 14px 0 0; color: #a0a8a1; font-size: 11px; }
+.notice { margin: 15px 0 0; font-size: 13px; }
+.error { color: #a24d40; }
+footer { padding: 22px 0 35px; color: #9aa39c; font-size: 11px; text-align: center; }
+@media (max-width: 600px) { .layout { width: min(100% - 32px, 1080px); } .intro { padding: 48px 0 38px; } .library { padding: 21px 16px 16px; } .status { display: none; } .doc-info span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
