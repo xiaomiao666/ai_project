@@ -4,7 +4,7 @@ Vue 3、TypeScript、Vite 单页应用。
 
 ## 当前状态
 
-当前提供基础文档管理界面：上传 DOCX/Markdown/PDF、查看导入状态和元数据、删除文档。解析、检索和对话功能在后续阶段实现。
+当前提供文档管理界面：上传 DOCX、Markdown 和 PDF，查看文档元数据与导入状态，并删除文档。界面通过后端 API 操作；后端将原文件保存到 `FILES_DIR`，并把文档、版本和导入任务信息写入 MySQL。后端不可用时不会伪造上传成功，页面会提示检查后端、数据库配置和迁移状态。解析、检索和对话功能在后续阶段实现。
 
 ## 运行
 
@@ -15,3 +15,5 @@ npm run build
 ```
 
 `src/main.ts` 是应用入口，`src/App.vue` 是根组件，`src/style.css` 提供全局样式。默认 API 地址为 `http://127.0.0.1:8000/api`，可通过 `VITE_API_BASE_URL` 覆盖。
+
+上传前需先按 `backend/README.md` 配置后端环境并执行 `uv run alembic upgrade head`，再启动 FastAPI。服务不会在启动或上传时自动创建数据库表。
