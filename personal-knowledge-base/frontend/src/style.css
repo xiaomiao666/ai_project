@@ -70,3 +70,35 @@
 .chunk-card.focused{border-color:#91ad8e;box-shadow:0 0 0 3px #7a9a7b2b}
 @media(max-width:600px){.chat-panel{padding:13px 11px 10px}.chat-header{align-items:flex-start}.chat-header .assistant-icon{flex:0 0 30px;width:30px;height:30px}.chat-header p{max-width:220px;line-height:1.5}.chat-model-badge{font-size:7px}.chat-transcript{max-height:460px;padding:11px 1px}.chat-message{max-width:98%;padding:9px}.chat-composer{gap:5px;padding:7px}.chat-composer button{padding:0 8px}.suggested-questions{flex-direction:column;width:100%}.suggested-questions button{max-width:100%}}
 @media(max-width:430px){.table-header,.doc-row{grid-template-columns:minmax(90px,1fr) minmax(65px,max-content) 28px;column-gap:5px}}
+
+.chat-page-intro,.prompt-page-intro{padding:22px 3px 18px}
+.chat-page-intro h1,.prompt-page-intro h1{margin:0;color:#304138;font:500 26px/1.4 'Noto Serif SC',serif;letter-spacing:-.035em}
+.chat-page-intro h1 em,.prompt-page-intro h1 em{color:#67836b;font-style:normal}
+.chat-page-intro>p:last-child,.prompt-page-intro>p:last-child{margin:7px 0 0;color:#929d94;font-size:10px}
+.chat-workspace{display:grid;grid-template-columns:minmax(195px,240px) minmax(0,1fr);align-items:start;gap:13px}
+.conversation-sidebar{min-height:430px;padding:13px 10px;border:1px solid #e5ebe3;border-radius:10px;background:#fff;box-shadow:0 5px 18px #33473806}
+.conversation-list-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 3px 11px;border-bottom:1px solid #eef1ec}
+.conversation-list-head>div{display:flex;align-items:center;gap:7px;color:#526257;font-size:10px}
+.conversation-list-head>div span{padding:2px 6px;border-radius:10px;background:#f1f4ef;color:#8b998d;font-size:8px}
+.conversation-list-head button,.chat-empty button{padding:6px 8px;border:1px solid #dce7da;border-radius:5px;background:#f7faf5;color:#55765a;font-size:9px;white-space:nowrap}
+.conversation-list-head button:hover,.chat-empty button:hover{background:#edf4eb}
+.conversation-list-head button:disabled{cursor:not-allowed;opacity:.5}
+.conversation-list-empty{padding:20px 8px;color:#a0aaa1;font-size:9px;line-height:1.6;text-align:center}
+.conversation-item{width:100%;margin-top:5px;padding:9px 8px;display:grid;gap:5px;border:1px solid transparent;border-radius:6px;background:transparent;text-align:left}
+.conversation-item:hover{background:#f7f9f5}
+.conversation-item.selected{border-color:#e1e9df;background:#f1f5ef}
+.conversation-item strong{overflow:hidden;color:#526156;font-size:9px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.conversation-item small{color:#a2aba3;font-size:8px}
+.chat-workspace .chat-panel{min-width:0;margin:0}
+.chat-empty button{margin-top:5px}
+.prompt-list{display:grid;gap:13px}
+.prompt-card{padding:17px 19px;border:1px solid #e5ebe3;border-radius:9px;background:#fff;box-shadow:0 5px 18px #33473806}
+.prompt-card>header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.prompt-card>header>div>span{color:#92a08f;font-size:7px;font-weight:700;letter-spacing:.13em}
+.prompt-card h2{margin:4px 0 0;color:#435448;font:500 14px 'Noto Serif SC',serif}
+.prompt-card code{padding:4px 6px;border-radius:4px;background:#f4f6f2;color:#859187;font-size:8px}
+.prompt-card>p{margin:9px 0;color:#909a91;font-size:9px}
+.prompt-card pre{max-height:420px;overflow:auto;margin:0;padding:13px;border:1px solid #edf0eb;border-radius:6px;background:#fafbf9;color:#4c5d50;font:10px/1.8 'DM Sans','Noto Sans SC',sans-serif;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:850px){.chat-workspace{grid-template-columns:minmax(160px,190px) minmax(0,1fr);gap:9px}.conversation-sidebar{padding:10px 7px}}
+@media(max-width:650px){.chat-workspace{grid-template-columns:1fr}.conversation-sidebar{min-height:0}.conversation-sidebar:not(:has(.conversation-item)){padding-bottom:5px}.conversation-item{display:inline-grid;width:calc(50% - 5px);margin:4px 2px}.chat-page-intro,.prompt-page-intro{padding:17px 1px 13px}.chat-page-intro h1,.prompt-page-intro h1{font-size:21px}.prompt-card{padding:13px}.prompt-card>header{flex-direction:column;gap:8px}}
+@media(max-width:760px){.nav-item:not(.active){display:flex;justify-content:center;padding:0}.nav-item{font-size:0}.nav-icon{font-size:18px}}

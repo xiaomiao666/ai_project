@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import mammoth from 'mammoth/mammoth.browser'
 
 interface DocumentItem {
@@ -50,9 +50,27 @@ interface ChatSource {
 
 interface ChatMessage {
   id: string
+  sequence?: number
   role: 'user' | 'assistant'
   content: string
   sources: ChatSource[]
+  created_at?: string
+}
+
+interface ConversationItem {
+  id: string
+  knowledge_base_id: string
+  title: string
+  created_at: string
+  updated_at: string
+}
+
+interface PromptItem {
+  id: string
+  name: string
+  purpose: string
+  role: string
+  content: string
 }
 
 interface KnowledgeBaseItem {
@@ -86,6 +104,15 @@ const chatMessages = ref<ChatMessage[]>([])
 const chatBusy = ref(false)
 const chatError = ref('')
 let activeChatRequest = 0
+const conversations = ref<ConversationItem[]>([])
+const activeConversationId = ref('')
+const conversationsLoading = ref(false)
+const creatingConversation = ref(false)
+const promptItems = ref<PromptItem[]>([])
+const promptsLoading = ref(false)
+const promptsError = ref('')
+type AppPage = 'documents' | 'chat' | 'prompts'
+const activePage = ref<AppPage>('documents')
 const loading = ref(false)
 const uploading = ref(false)
 const backendUnavailable = ref(false)
@@ -146,6 +173,11 @@ watch(activeKnowledgeBaseId, () => {
   chatBusy.value = false
   chatMessages.value = []
   chatError.value = ''
+  conversations.value = []
+  activeConversationId.value = ''
+  if (activePage.value === 'chat' && activeKnowledgeBaseId.value) {
+    void loadConversations(activeKnowledgeBaseId.value)
+  }
 })
 const todayLabel = new Intl.DateTimeFormat('en-US', {
   weekday: 'long',
@@ -155,6 +187,113 @@ const todayLabel = new Intl.DateTimeFormat('en-US', {
 })
   .format(new Date())
   .toUpperCase()
+
+function pageFromHash(): AppPage {
+  const page = globalThis.location.hash.replace(/^#\/?/, '').split('?')[0]
+  return page === 'chat' || page === 'prompts' ? page : 'documents'
+}
+
+function syncPageFromHash() {
+  activePage.value = pageFromHash()
+}
+
+function navigatePage(page: AppPage) {
+  globalThis.location.hash = `/${page}`
+}
+
+watch(activePage, (page) => {
+  if (page === 'chat' && activeKnowledgeBaseId.value && !conversations.value.length) {
+    void loadConversations(activeKnowledgeBaseId.value)
+  }
+  if (page === 'prompts' && !promptItems.value.length) void loadPrompts()
+})
+
+async function loadConversations(knowledgeBaseId: string) {
+  conversationsLoading.value = true
+  chatError.value = ''
+  try {
+    const response = await fetch(
+      `${apiBase}/chat/conversations?knowledge_base_id=${encodeURIComponent(knowledgeBaseId)}`,
+    )
+    const result = await response.json().catch(() => [])
+    if (!response.ok) throw new Error(result.detail ?? '读取对话列表失败。')
+    conversations.value = result as ConversationItem[]
+    if (!conversations.value.some((item) => item.id === activeConversationId.value)) {
+      activeConversationId.value = ''
+      chatMessages.value = []
+    }
+  } catch (reason) {
+    chatError.value = reason instanceof Error ? reason.message : '读取对话列表失败。'
+  } finally {
+    conversationsLoading.value = false
+  }
+}
+
+async function createConversation() {
+  if (!activeKnowledgeBaseId.value || creatingConversation.value) return
+  activeChatRequest += 1
+  chatBusy.value = false
+  creatingConversation.value = true
+  chatError.value = ''
+  try {
+    const response = await fetch(`${apiBase}/chat/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ knowledge_base_id: activeKnowledgeBaseId.value }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? '创建对话失败。')
+    const conversation = result as ConversationItem
+    conversations.value = [conversation, ...conversations.value]
+    activeConversationId.value = conversation.id
+    chatMessages.value = []
+    chatQuestion.value = ''
+    await nextTick()
+    globalThis.document.getElementById('chat-question')?.focus()
+  } catch (reason) {
+    chatError.value = reason instanceof Error ? reason.message : '创建对话失败。'
+  } finally {
+    creatingConversation.value = false
+  }
+}
+
+async function selectConversation(conversation: ConversationItem) {
+  activeChatRequest += 1
+  activeConversationId.value = conversation.id
+  chatMessages.value = []
+  chatError.value = ''
+  chatBusy.value = false
+  const queryParams = new URLSearchParams({
+    knowledge_base_id: conversation.knowledge_base_id,
+  })
+  try {
+    const response = await fetch(
+      `${apiBase}/chat/conversations/${conversation.id}?${queryParams.toString()}`,
+    )
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? '读取对话记录失败。')
+    if (activeConversationId.value === conversation.id) {
+      chatMessages.value = result.messages as ChatMessage[]
+    }
+  } catch (reason) {
+    chatError.value = reason instanceof Error ? reason.message : '读取对话记录失败。'
+  }
+}
+
+async function loadPrompts() {
+  promptsLoading.value = true
+  promptsError.value = ''
+  try {
+    const response = await fetch(`${apiBase}/chat/prompts`)
+    const result = await response.json().catch(() => [])
+    if (!response.ok) throw new Error(result.detail ?? '读取提示词失败。')
+    promptItems.value = result as PromptItem[]
+  } catch (reason) {
+    promptsError.value = reason instanceof Error ? reason.message : '读取提示词失败。'
+  } finally {
+    promptsLoading.value = false
+  }
+}
 
 async function refresh() {
   loading.value = true
@@ -366,8 +505,9 @@ function suggestQuestion(question: string) {
 
 async function sendQuestion() {
   const question = chatQuestion.value.trim()
-  if (!question || chatBusy.value || !activeKnowledgeBaseId.value) return
+  if (!question || chatBusy.value || !activeKnowledgeBaseId.value || !activeConversationId.value) return
   const knowledgeBaseId = activeKnowledgeBaseId.value
+  const conversationId = activeConversationId.value
   const requestId = ++activeChatRequest
   const messageId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   chatMessages.value.push({ id: messageId, role: 'user', content: question, sources: [] })
@@ -375,23 +515,18 @@ async function sendQuestion() {
   chatError.value = ''
   chatBusy.value = true
   try {
-    const response = await fetch(`${apiBase}/chat/ask`, {
+    const response = await fetch(`${apiBase}/chat/conversations/${conversationId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        knowledge_base_id: knowledgeBaseId,
         question,
       }),
     })
     const result = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(result.detail ?? `问答失败（HTTP ${response.status}）。`)
     if (requestId !== activeChatRequest || knowledgeBaseId !== activeKnowledgeBaseId.value) return
-    chatMessages.value.push({
-      id: `${messageId}-answer`,
-      role: 'assistant',
-      content: result.answer,
-      sources: result.sources as ChatSource[],
-    })
+    chatMessages.value.push(result as ChatMessage)
+    await loadConversations(knowledgeBaseId)
   } catch (reason) {
     if (requestId === activeChatRequest) {
       chatError.value = reason instanceof Error ? reason.message : '问答服务暂不可用。'
@@ -600,22 +735,33 @@ function fileLabel(type: string) {
   return type === 'pdf' ? 'PDF' : type === 'docx' ? 'DOC' : 'MD'
 }
 
-onMounted(refresh)
+onMounted(() => {
+  if (!globalThis.location.hash) globalThis.location.hash = '/documents'
+  syncPageFromHash()
+  globalThis.addEventListener('hashchange', syncPageFromHash)
+  void refresh()
+})
+onUnmounted(() => globalThis.removeEventListener('hashchange', syncPageFromHash))
 </script>
 
 <template>
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand" href="#"
+      <a class="brand" href="#/documents"
         ><span class="brand-mark">知</span><span>知间 <small>PERSONAL LIBRARY</small></span></a
       >
       <div class="side-label">工作空间</div>
       <nav class="nav-list">
-        <a class="nav-item active" href="#library"
+        <a class="nav-item" :class="{ active: activePage === 'documents' }" href="#/documents"
           ><span class="nav-icon">▤</span>文档库
           <span class="nav-count">{{ documents.length }}</span></a
         >
-        <a class="nav-item" href="#assistant"><span class="nav-icon">✳</span>知识问答</a>
+        <a class="nav-item" :class="{ active: activePage === 'chat' }" href="#/chat"
+          ><span class="nav-icon">✳</span>知识问答</a
+        >
+        <a class="nav-item" :class="{ active: activePage === 'prompts' }" href="#/prompts"
+          ><span class="nav-icon">⌘</span>提示词</a
+        >
       </nav>
       <div class="side-label library-switch-label">知识库</div>
       <div class="knowledge-switcher">
@@ -649,7 +795,7 @@ onMounted(refresh)
           </button>
         </div>
       </div>
-      <div class="side-hint">每个知识库独立管理自己的文档</div>
+      <div class="side-hint">{{ activePage === 'chat' ? '对话按知识库分别保存' : '每个知识库独立管理自己的文档' }}</div>
       <div class="sidebar-bottom">
         <div class="storage-icon">⌂</div>
         <strong>你的知识，安心存放</strong>
@@ -661,7 +807,8 @@ onMounted(refresh)
     <main class="main-area">
       <header class="topbar">
         <div class="breadcrumb">
-          {{ selectedKnowledgeBase?.name ?? '知识空间' }} <span>/</span> <b>文档库</b>
+          {{ selectedKnowledgeBase?.name ?? '知识空间' }} <span>/</span>
+          <b>{{ activePage === 'chat' ? '知识问答' : activePage === 'prompts' ? '提示词' : '文档库' }}</b>
         </div>
         <div class="top-actions">
           <span class="demo-pill" v-if="backendUnavailable"><i></i>后端未连接</span
@@ -669,6 +816,7 @@ onMounted(refresh)
         </div>
       </header>
       <div class="content-wrap">
+        <template v-if="activePage === 'documents'">
         <section class="welcome-row">
           <div>
             <p class="eyebrow">{{ todayLabel }} <span class="sparkle">✳</span></p>
@@ -882,7 +1030,37 @@ onMounted(refresh)
             >
           </div>
         </section>
-
+        <footer class="page-footer">
+          <span>知间 <i>·</i> 为自己的知识留一盏灯</span><span>本地优先，安心使用 <b>✳</b></span>
+        </footer>
+        </template>
+        <template v-else-if="activePage === 'chat'">
+        <section class="chat-page-intro">
+          <p class="eyebrow">KNOWLEDGE Q&amp;A <span class="sparkle">✳</span></p>
+          <h1>在你的知识库里，<em>寻找答案。</em></h1>
+          <p>每个对话独立保存，切换知识库即可切换问答主题。</p>
+        </section>
+        <div class="chat-workspace">
+          <aside class="conversation-sidebar">
+            <div class="conversation-list-head">
+              <div><strong>对话</strong><span>{{ conversations.length }}</span></div>
+              <button :disabled="creatingConversation || !activeKnowledgeBaseId" @click="createConversation">
+                {{ creatingConversation ? '创建中…' : '＋ 新对话' }}
+              </button>
+            </div>
+            <p v-if="conversationsLoading" class="conversation-list-empty">正在读取对话…</p>
+            <p v-else-if="!conversations.length" class="conversation-list-empty">这个知识库还没有对话</p>
+            <button
+              v-for="conversation in conversations"
+              :key="conversation.id"
+              class="conversation-item"
+              :class="{ selected: conversation.id === activeConversationId }"
+              @click="selectConversation(conversation)"
+            >
+              <strong>{{ conversation.title }}</strong>
+              <small>{{ conversation.updated_at?.slice(0, 16).replace('T', ' ') }}</small>
+            </button>
+          </aside>
         <section id="assistant" class="chat-panel">
           <header class="chat-header">
             <div class="assistant-icon">✳</div>
@@ -894,7 +1072,12 @@ onMounted(refresh)
             <span class="chat-model-badge">Qwen3.8 Max</span>
           </header>
           <div class="chat-transcript" aria-live="polite">
-            <div v-if="!chatMessages.length && !chatBusy" class="chat-empty">
+            <div v-if="!activeConversationId && !chatBusy" class="chat-empty">
+              <strong>先创建或选择一个对话</strong>
+              <span>对话记录会按知识库分别保存在 MySQL 中。</span>
+              <button @click="createConversation">＋ 新建对话</button>
+            </div>
+            <div v-if="activeConversationId && !chatMessages.length && !chatBusy" class="chat-empty">
               <strong>想从这份知识库中了解什么？</strong>
               <span>可以试试这些问题</span>
               <div class="suggested-questions">
@@ -939,20 +1122,44 @@ onMounted(refresh)
               v-model="chatQuestion"
               maxlength="2000"
               rows="2"
-              :disabled="chatBusy || !selectedKnowledgeBase"
+              :disabled="chatBusy || !selectedKnowledgeBase || !activeConversationId"
               placeholder="输入关于当前知识库的问题…"
               @keydown.ctrl.enter.prevent="sendQuestion"
               @keydown.meta.enter.prevent="sendQuestion"
             ></textarea>
-            <button type="submit" :disabled="chatBusy || !chatQuestion.trim()">
+            <button type="submit" :disabled="chatBusy || !chatQuestion.trim() || !activeConversationId">
               {{ chatBusy ? '检索中…' : '发送' }} <span>↑</span>
             </button>
           </form>
           <p class="chat-footnote">仅根据当前选择的知识库回答；证据不足时会明确说明无法确定。</p>
         </section>
+        </div>
         <footer class="page-footer">
           <span>知间 <i>·</i> 为自己的知识留一盏灯</span><span>本地优先，安心使用 <b>✳</b></span>
         </footer>
+        </template>
+        <template v-else>
+          <section class="prompt-page-intro">
+            <p class="eyebrow">PROMPT LIBRARY <span class="sparkle">⌘</span></p>
+            <h1>提示词，<em>透明可见。</em></h1>
+            <p>这里展示知识问答实际发送给模型的提示词模板。</p>
+          </section>
+          <p v-if="promptsError" class="notice demo">{{ promptsError }}</p>
+          <div v-if="promptsLoading" class="loading-state">正在读取提示词…</div>
+          <section v-else class="prompt-list">
+            <article v-for="prompt in promptItems" :key="prompt.id" class="prompt-card">
+              <header>
+                <div><span>{{ prompt.role.toUpperCase() }}</span><h2>{{ prompt.name }}</h2></div>
+                <code>{{ prompt.id }}</code>
+              </header>
+              <p>{{ prompt.purpose }}</p>
+              <pre>{{ prompt.content }}</pre>
+            </article>
+          </section>
+          <footer class="page-footer">
+            <span>知间 <i>·</i> 提示词目录</span><span>{{ promptItems.length }} 个已注册模板</span>
+          </footer>
+        </template>
       </div>
     </main>
 

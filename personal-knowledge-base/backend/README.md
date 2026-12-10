@@ -4,7 +4,7 @@ FastAPI 单体应用，Python 3.12+，依赖由本目录 `pyproject.toml` 和 `u
 
 ## 当前状态
 
-当前包含 MySQL/Milvus 连接封装、文档与知识库管理、解析入库，以及基于当前知识库的语义问答。问答使用百炼 `text-embedding-v4` 检索片段，再调用 `qwen3.8-max` 生成带来源回答；无证据时拒答。
+当前包含 MySQL/Milvus 连接封装、文档与知识库管理、解析入库，以及基于当前知识库的语义问答。对话和消息、来源均保存在 MySQL；每个对话固定属于一个知识库，历史只在该对话内作为上下文使用。问答使用百炼 `text-embedding-v4` 检索片段，再调用 `qwen3.8-max` 生成带来源回答；无证据时拒答。
 
 ## 运行
 
@@ -29,7 +29,9 @@ uv run uvicorn app.main:app --reload
 - 切分详情 API：`GET /api/documents/{document_id}/chunks?knowledge_base_id=...`，只返回该知识库下文档的片段正文、序号和定位信息。
 - 文档列表/详情的 `progress` 字段用于展示当前入库进度；进度在当前 API 进程内更新，服务重启不保留瞬时进度。
 - 批量删除 API：`DELETE /api/documents/batch`，要求传入当前知识库 ID 和文档 ID 列表，单次最多 100 份。
-- 知识问答 API：`POST /api/chat/ask`，请求 `{ "knowledge_base_id": "...", "question": "..." }`。查询向量和对话模型仅在用户提问时调用；当前对话历史只保存在前端，每个问题独立检索。
+- 对话 API：`GET/POST /api/chat/conversations` 按知识库读取和创建对话；`GET /api/chat/conversations/{id}?knowledge_base_id=...` 恢复单个对话；`POST /api/chat/conversations/{id}/messages` 提问并持久化用户问题、回答和来源。
+- 提示词 API：`GET /api/chat/prompts` 返回实际使用的系统提示词和用户提示词模板。
+- 新迁移 `0003_persistent_chat` 创建 `conversations` 与 `conversation_messages` 表。升级：`uv run alembic upgrade head`；回滚到 `0002_knowledge_bases` 会删除这两张新表及其对话数据。
 - Chat 使用 `CHAT_MODEL=qwen3.8-max`；`CHAT_API_KEY` 留空时会使用 `EMBEDDING_API_KEY`，Chat Base URL 留空时复用 Embedding Base URL。
 - Milvus Collection 必须包含 `chunk_id`、`document_id`、`version_id`、`knowledge_base_id`、1024 维 `embedding` 字段及 COSINE 向量索引。`uv run python -m app.infrastructure.provision_milvus` 显式创建缺少的 Collection/索引，不会删除现有 Collection；旧 Collection 如结构不符，需先备份再由操作者手动重建。
 - `GET/POST /api/knowledge-bases` 用于列出和创建知识库；文档上传可传 `knowledge_base_id`，列表可用相同参数限定知识库。
