@@ -4,7 +4,7 @@ FastAPI 单体应用，Python 3.12+，依赖由本目录 `pyproject.toml` 和 `u
 
 ## 当前状态
 
-当前包含 MySQL/Milvus 连接封装、Alembic 迁移、知识库列表与创建 API、本地文档上传/列表/详情/删除，以及 `/api/health` 和 `/api/ready`。文档关联 MySQL 中的知识库；原文件保存在配置目录。解析、语义检索和模型调用尚未实现。
+当前包含 MySQL/Milvus 连接封装、Alembic 迁移、知识库列表与创建 API、本地文档上传/列表/详情/预览/删除，以及 `/api/health` 和 `/api/ready`。文档关联 MySQL 中的知识库；原文件保存在配置目录。预览 API 只按文档 ID 和知识库 ID 返回原文件，不解析或索引正文。入库解析、语义检索和模型调用尚未实现。
 
 ## 运行
 

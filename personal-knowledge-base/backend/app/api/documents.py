@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -98,6 +99,43 @@ async def get_document(document_id: str, session: AsyncSession = Depends(get_ses
     if document is None:
         raise HTTPException(status_code=404, detail="文档不存在")
     return serialize(document)
+
+
+@router.get("/{document_id}/preview")
+async def preview_document(
+    document_id: str,
+    request: Request,
+    knowledge_base_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    from sqlalchemy.orm import selectinload
+
+    document = await session.scalar(
+        select(Document)
+        .options(selectinload(Document.versions))
+        .where(
+            Document.id == document_id,
+            Document.knowledge_base_id == knowledge_base_id,
+        )
+    )
+    if document is None or not document.versions:
+        raise HTTPException(status_code=404, detail="文档不存在")
+
+    file_path = request.app.state.settings.files_dir / Path(document.versions[0].storage_key).name
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="本地文档文件不存在")
+    media_type = {
+        "pdf": "application/pdf",
+        "markdown": "text/markdown; charset=utf-8",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }.get(document.file_type, "application/octet-stream")
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        filename=document.filename,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.delete("/{document_id}", status_code=204)

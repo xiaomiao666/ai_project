@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import mammoth from 'mammoth/mammoth.browser'
 
 interface DocumentItem {
   id: string
@@ -29,6 +30,11 @@ const createDialogOpen = ref(false)
 const creatingKnowledgeBase = ref(false)
 const newKnowledgeBaseName = ref('')
 const newKnowledgeBaseDescription = ref('')
+const previewDocument = ref<DocumentItem | null>(null)
+const previewObjectUrl = ref('')
+const previewText = ref('')
+const previewLoading = ref(false)
+const previewError = ref('')
 const loading = ref(false)
 const uploading = ref(false)
 const backendUnavailable = ref(false)
@@ -40,6 +46,7 @@ const filters = ['全部', 'PDF', 'DOCX', 'Markdown']
 const selectedKnowledgeBase = computed(() =>
   knowledgeBases.value.find((library) => library.id === activeKnowledgeBaseId.value),
 )
+const previewIsPdf = computed(() => previewDocument.value?.file_type === 'pdf')
 const filteredDocuments = computed(() =>
   documents.value.filter((doc) => {
     const matchesQuery = `${doc.title} ${doc.filename}`
@@ -153,6 +160,41 @@ async function createKnowledgeBase() {
 function openCreateDialog() {
   createDialogOpen.value = true
   knowledgeBaseMenuOpen.value = false
+}
+
+function closePreview() {
+  if (previewObjectUrl.value) URL.revokeObjectURL(previewObjectUrl.value)
+  previewDocument.value = null
+  previewObjectUrl.value = ''
+  previewText.value = ''
+  previewError.value = ''
+  previewLoading.value = false
+}
+
+async function openPreview(document: DocumentItem) {
+  closePreview()
+  previewDocument.value = document
+  previewLoading.value = true
+  const url = `${apiBase}/documents/${document.id}/preview?knowledge_base_id=${encodeURIComponent(document.knowledge_base_id)}`
+  try {
+    const response = await fetch(url)
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}))
+      throw new Error(result.detail ?? `打开预览失败（HTTP ${response.status}）。`)
+    }
+    const file = await response.blob()
+    previewObjectUrl.value = URL.createObjectURL(file)
+    if (document.file_type === 'markdown') {
+      previewText.value = await file.text()
+    } else if (document.file_type === 'docx') {
+      const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })
+      previewText.value = result.value
+    }
+  } catch (reason) {
+    previewError.value = reason instanceof Error ? reason.message : '无法打开文档预览。'
+  } finally {
+    previewLoading.value = false
+  }
 }
 
 async function upload(event: Event) {
@@ -387,7 +429,15 @@ onMounted(refresh)
               <span>名称</span><span>类型</span><span>状态</span><span>添加日期</span><span></span>
             </div>
             <article v-for="item in filteredDocuments" :key="item.id" class="doc-row">
-              <div class="doc-name">
+              <div
+                class="doc-name doc-name-clickable"
+                role="button"
+                tabindex="0"
+                :aria-label="`预览${item.title}`"
+                @click="openPreview(item)"
+                @keydown.enter.prevent="openPreview(item)"
+                @keydown.space.prevent="openPreview(item)"
+              >
                 <div class="file-icon" :class="item.file_type">{{ fileLabel(item.file_type) }}</div>
                 <div class="doc-copy">
                   <strong>{{ item.title }}</strong><span
@@ -493,6 +543,55 @@ onMounted(refresh)
           </button>
         </div>
       </form>
+    </div>
+
+    <div
+      v-if="previewDocument"
+      class="modal-backdrop preview-backdrop"
+      tabindex="-1"
+      @click.self="closePreview"
+      @keydown.esc.window="closePreview"
+    >
+      <section
+        class="preview-dialog"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`预览${previewDocument.title}`"
+      >
+        <header class="preview-header">
+          <div class="file-icon" :class="previewDocument.file_type">
+            {{ fileLabel(previewDocument.file_type) }}
+          </div>
+          <div class="preview-heading">
+            <strong>{{ previewDocument.title }}</strong>
+            <span
+              >{{ previewDocument.filename }} · {{ sizeLabel(previewDocument.size_bytes) }}</span
+            >
+          </div>
+          <a
+            v-if="previewObjectUrl"
+            class="preview-download"
+            :href="previewObjectUrl"
+            :download="previewDocument.filename"
+            >下载原件</a
+          >
+          <button class="modal-close" aria-label="关闭预览" @click="closePreview">×</button>
+        </header>
+        <div class="preview-content">
+          <div v-if="previewLoading" class="preview-message">正在打开文档…</div>
+          <div v-else-if="previewError" class="preview-message preview-error">
+            {{ previewError }}
+          </div>
+          <iframe
+            v-else-if="previewIsPdf && previewObjectUrl"
+            class="pdf-preview"
+            :src="previewObjectUrl"
+            :title="`预览${previewDocument.filename}`"
+          ></iframe>
+          <pre v-else-if="previewText" class="text-preview">{{ previewText }}</pre>
+          <div v-else class="preview-message">文档没有可显示的文字内容。</div>
+        </div>
+      </section>
     </div>
   </div>
 </template>
