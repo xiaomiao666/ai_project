@@ -78,22 +78,49 @@ def extract_units(path: Path, file_type: str) -> list[TextUnit]:
 
 def split_units(units: list[TextUnit], version_id: str) -> list[PreparedChunk]:
     chunks: list[PreparedChunk] = []
-    for unit_index, unit in enumerate(units):
+    buffered_text: list[str] = []
+    buffered_locators: list[dict] = []
+
+    def append_chunk(text: str, locators: list[dict]) -> None:
+        ordinal = len(chunks)
+        chunk_id = str(uuid5(CHUNK_NAMESPACE, f"{version_id}:{ordinal}"))
+        locator = {"sources": locators}
+        chunks.append(
+            PreparedChunk(
+                chunk_id,
+                text.strip(),
+                json.dumps(locator, ensure_ascii=False),
+            )
+        )
+
+    def flush_buffer() -> None:
+        if buffered_text:
+            append_chunk("\n\n".join(buffered_text), buffered_locators.copy())
+            buffered_text.clear()
+            buffered_locators.clear()
+
+    for unit in units:
+        if len(unit.text) <= CHUNK_CHARACTERS:
+            candidate = "\n\n".join([*buffered_text, unit.text])
+            if buffered_text and len(candidate) > CHUNK_CHARACTERS:
+                flush_buffer()
+            buffered_text.append(unit.text)
+            buffered_locators.append(unit.locator)
+            continue
+
+        flush_buffer()
         start = 0
         part = 0
         while start < len(unit.text):
             end = min(start + CHUNK_CHARACTERS, len(unit.text))
             content = unit.text[start:end].strip()
             if content:
-                chunk_id = str(uuid5(CHUNK_NAMESPACE, f"{version_id}:{unit_index}:{part}"))
-                locator = {**unit.locator, "part": part + 1}
-                chunks.append(
-                    PreparedChunk(chunk_id, content, json.dumps(locator, ensure_ascii=False))
-                )
+                append_chunk(content, [{**unit.locator, "part": part + 1}])
             if end == len(unit.text):
                 break
             start = end - CHUNK_OVERLAP
             part += 1
+    flush_buffer()
     return chunks
 
 
@@ -111,7 +138,7 @@ def embed_chunks(texts: list[str], settings: Settings) -> list[list[float]]:
             settings.embedding_api_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1"
         ),
         timeout=60,
-        max_retries=2,
+        max_retries=0,
     )
     vectors: list[list[float]] = []
     for offset in range(0, len(texts), 10):
