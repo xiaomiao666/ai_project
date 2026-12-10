@@ -52,6 +52,6 @@ def search_vectors(
         search_params={"metric_type": "COSINE", "params": {}},
     )
     return [
-        VectorHit(chunk_id=str(hit["id"]), score=float(hit["distance"]))
+        VectorHit(chunk_id=str(hit["chunk_id"]), score=float(hit["distance"]))
         for hit in (results[0] if results else [])
     ]
