@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 
 interface DocumentItem {
   id: string
+  knowledge_base_id: string
   title: string
   filename: string
   file_type: string
@@ -12,7 +13,22 @@ interface DocumentItem {
   created_at: string | null
 }
 
+interface KnowledgeBaseItem {
+  id: string
+  name: string
+  description: string | null
+  document_count: number
+  created_at: string | null
+}
+
 const documents = ref<DocumentItem[]>([])
+const knowledgeBases = ref<KnowledgeBaseItem[]>([])
+const activeKnowledgeBaseId = ref('')
+const knowledgeBaseMenuOpen = ref(false)
+const createDialogOpen = ref(false)
+const creatingKnowledgeBase = ref(false)
+const newKnowledgeBaseName = ref('')
+const newKnowledgeBaseDescription = ref('')
 const loading = ref(false)
 const uploading = ref(false)
 const backendUnavailable = ref(false)
@@ -21,6 +37,9 @@ const activeFilter = ref('全部')
 const notice = ref('')
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/api'
 const filters = ['全部', 'PDF', 'DOCX', 'Markdown']
+const selectedKnowledgeBase = computed(() =>
+  knowledgeBases.value.find((library) => library.id === activeKnowledgeBaseId.value),
+)
 const filteredDocuments = computed(() =>
   documents.value.filter((doc) => {
     const matchesQuery = `${doc.title} ${doc.filename}`
@@ -31,19 +50,33 @@ const filteredDocuments = computed(() =>
     return matchesQuery && (activeFilter.value === '全部' || doc.file_type === selectedType)
   }),
 )
-const readyCount = computed(() => documents.value.filter((doc) => doc.status === '已整理').length)
+const readyCount = computed(() => documents.value.filter((doc) => doc.status === 'ready').length)
+const todayLabel = new Intl.DateTimeFormat('en-US', {
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+  year: 'numeric',
+})
+  .format(new Date())
+  .toUpperCase()
 
 async function refresh() {
   loading.value = true
   notice.value = ''
   try {
-    const response = await fetch(`${apiBase}/documents`)
+    const response = await fetch(`${apiBase}/knowledge-bases`)
     if (!response.ok)
-      throw new Error(`读取文档失败（HTTP ${response.status}）。请检查后端和 MySQL 配置。`)
-    documents.value = await response.json()
+      throw new Error(`读取知识库失败（HTTP ${response.status}）。请检查后端和 MySQL 配置。`)
+    knowledgeBases.value = await response.json()
+    if (!knowledgeBases.value.length) throw new Error('暂时没有可用知识库，请检查数据库迁移状态。')
+    if (!knowledgeBases.value.some((library) => library.id === activeKnowledgeBaseId.value)) {
+      activeKnowledgeBaseId.value = knowledgeBases.value[0].id
+    }
+    await loadDocuments(activeKnowledgeBaseId.value)
     backendUnavailable.value = false
   } catch (reason) {
     documents.value = []
+    knowledgeBases.value = []
     backendUnavailable.value = true
     notice.value =
       reason instanceof Error && !(reason instanceof TypeError)
@@ -54,6 +87,74 @@ async function refresh() {
   }
 }
 
+async function loadDocuments(knowledgeBaseId: string) {
+  const response = await fetch(
+    `${apiBase}/documents?knowledge_base_id=${encodeURIComponent(knowledgeBaseId)}`,
+  )
+  if (!response.ok) throw new Error(`读取文档失败（HTTP ${response.status}）。`)
+  documents.value = await response.json()
+}
+
+async function selectKnowledgeBase(knowledgeBase: KnowledgeBaseItem) {
+  activeKnowledgeBaseId.value = knowledgeBase.id
+  knowledgeBaseMenuOpen.value = false
+  loading.value = true
+  notice.value = ''
+  try {
+    await loadDocuments(knowledgeBase.id)
+    backendUnavailable.value = false
+  } catch (reason) {
+    documents.value = []
+    backendUnavailable.value = true
+    notice.value = reason instanceof Error ? reason.message : '读取文档失败。'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function createKnowledgeBase() {
+  const name = newKnowledgeBaseName.value.trim()
+  if (!name) return
+  creatingKnowledgeBase.value = true
+  notice.value = ''
+  try {
+    const response = await fetch(`${apiBase}/knowledge-bases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        description: newKnowledgeBaseDescription.value.trim() || null,
+      }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? '创建知识库失败。')
+    const library = result as KnowledgeBaseItem
+    knowledgeBases.value.push(library)
+    activeKnowledgeBaseId.value = library.id
+    documents.value = []
+    createDialogOpen.value = false
+    knowledgeBaseMenuOpen.value = false
+    newKnowledgeBaseName.value = ''
+    newKnowledgeBaseDescription.value = ''
+    backendUnavailable.value = false
+    notice.value = `已创建「${library.name}」。`
+  } catch (reason) {
+    backendUnavailable.value = reason instanceof TypeError
+    notice.value = backendUnavailable.value
+      ? '无法连接后端，请确认 FastAPI 和 MySQL 正常运行。'
+      : reason instanceof Error
+        ? reason.message
+        : '创建知识库失败。'
+  } finally {
+    creatingKnowledgeBase.value = false
+  }
+}
+
+function openCreateDialog() {
+  createDialogOpen.value = true
+  knowledgeBaseMenuOpen.value = false
+}
+
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -62,6 +163,7 @@ async function upload(event: Event) {
   notice.value = ''
   const body = new FormData()
   body.append('file', file)
+  body.append('knowledge_base_id', activeKnowledgeBaseId.value)
   try {
     const response = await fetch(`${apiBase}/documents`, { method: 'POST', body })
     if (!response.ok) {
@@ -72,6 +174,8 @@ async function upload(event: Event) {
     }
     const document = (await response.json()) as DocumentItem
     documents.value.unshift(document)
+    const currentLibrary = selectedKnowledgeBase.value
+    if (currentLibrary) currentLibrary.document_count += 1
     backendUnavailable.value = false
     notice.value = '文档已加入知识库。'
   } catch (reason) {
@@ -93,6 +197,9 @@ async function remove(document: DocumentItem) {
     const response = await fetch(`${apiBase}/documents/${document.id}`, { method: 'DELETE' })
     if (!response.ok) throw new Error('删除失败。')
     documents.value = documents.value.filter((item) => item.id !== document.id)
+    const currentLibrary = selectedKnowledgeBase.value
+    if (currentLibrary)
+      currentLibrary.document_count = Math.max(0, currentLibrary.document_count - 1)
   } catch (reason) {
     backendUnavailable.value = reason instanceof TypeError
     notice.value = backendUnavailable.value
@@ -131,15 +238,39 @@ onMounted(refresh)
           ><span class="nav-icon">✳</span>知识问答 <span class="soon">即将开放</span></a
         >
       </nav>
-      <div class="side-label collection-label">收藏夹</div>
-      <button
-        v-for="(filter, index) in filters.slice(1)"
-        :key="filter"
-        class="collection"
-        @click="activeFilter = filter"
-      >
-        <i :class="`dot dot-${index}`"></i>{{ filter }}
-      </button>
+      <div class="side-label library-switch-label">知识库</div>
+      <div class="knowledge-switcher">
+        <button
+          class="knowledge-switch-button"
+          :aria-expanded="knowledgeBaseMenuOpen"
+          @click="knowledgeBaseMenuOpen = !knowledgeBaseMenuOpen"
+        >
+          <span class="knowledge-mark">◈</span>
+          <span class="knowledge-selected">{{ selectedKnowledgeBase?.name ?? '选择知识库' }}</span>
+          <span class="knowledge-chevron">⌄</span>
+        </button>
+        <div v-if="knowledgeBaseMenuOpen" class="knowledge-menu">
+          <div class="menu-heading">切换知识库</div>
+          <button
+            v-for="library in knowledgeBases"
+            :key="library.id"
+            class="knowledge-option"
+            :class="{ chosen: library.id === activeKnowledgeBaseId }"
+            @click="selectKnowledgeBase(library)"
+          >
+            <span class="option-mark">◈</span>
+            <span class="option-copy"
+              ><strong>{{ library.name }}</strong
+              ><small>{{ library.document_count }} 份文档</small></span
+            >
+            <span v-if="library.id === activeKnowledgeBaseId" class="option-check">✓</span>
+          </button>
+          <button class="create-library-option" @click="openCreateDialog">
+            <span>＋</span> 创建自定义知识库
+          </button>
+        </div>
+      </div>
+      <div class="side-hint">每个知识库独立管理自己的文档</div>
       <div class="sidebar-bottom">
         <div class="storage-icon">⌂</div>
         <strong>你的知识，安心存放</strong>
@@ -150,7 +281,9 @@ onMounted(refresh)
 
     <main class="main-area">
       <header class="topbar">
-        <div class="breadcrumb">我的空间 <span>/</span> <b>文档库</b></div>
+        <div class="breadcrumb">
+          {{ selectedKnowledgeBase?.name ?? '知识空间' }} <span>/</span> <b>文档库</b>
+        </div>
         <div class="top-actions">
           <span class="demo-pill" v-if="backendUnavailable"><i></i>后端未连接</span
           ><button class="avatar" aria-label="个人资料">知</button>
@@ -159,7 +292,7 @@ onMounted(refresh)
       <div class="content-wrap">
         <section class="welcome-row">
           <div>
-            <p class="eyebrow">THURSDAY, DECEMBER 10, 2026 <span class="sparkle">✳</span></p>
+            <p class="eyebrow">{{ todayLabel }} <span class="sparkle">✳</span></p>
             <h1>把灵感收好，<em>让知识生长。</em></h1>
             <p class="welcome-copy">所有值得记住的事，都有一个自己的位置。</p>
           </div>
@@ -200,10 +333,10 @@ onMounted(refresh)
           <div class="library-head">
             <div>
               <div class="title-line">
-                <h2>我的文档</h2>
+                <h2>{{ selectedKnowledgeBase?.name ?? '我的文档' }}</h2>
                 <span class="count-badge">{{ filteredDocuments.length }}</span>
               </div>
-              <p>收集、整理，随时找回重要内容</p>
+              <p>{{ selectedKnowledgeBase?.description || '收集、整理，随时找回重要内容' }}</p>
             </div>
             <label class="upload-button" :class="{ busy: uploading }"
               ><input
@@ -314,5 +447,52 @@ onMounted(refresh)
         </footer>
       </div>
     </main>
+
+    <div v-if="createDialogOpen" class="modal-backdrop" @click.self="createDialogOpen = false">
+      <form class="create-library-modal" @submit.prevent="createKnowledgeBase">
+        <button
+          class="modal-close"
+          type="button"
+          aria-label="关闭"
+          @click="createDialogOpen = false"
+        >
+          ×
+        </button>
+        <p class="eyebrow">NEW KNOWLEDGE LIBRARY</p>
+        <h2>创建知识库</h2>
+        <p class="modal-description">按主题整理文档，为之后的知识问答准备独立空间。</p>
+        <label class="form-field">
+          <span>知识库名称</span>
+          <input
+            v-model="newKnowledgeBaseName"
+            maxlength="80"
+            required
+            autofocus
+            placeholder="例如：医学问答"
+          />
+        </label>
+        <label class="form-field">
+          <span>说明 <small>选填</small></span>
+          <textarea
+            v-model="newKnowledgeBaseDescription"
+            maxlength="255"
+            rows="3"
+            placeholder="简单描述这个知识库的用途"
+          />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="cancel-button" @click="createDialogOpen = false">
+            取消
+          </button>
+          <button
+            type="submit"
+            class="confirm-button"
+            :disabled="creatingKnowledgeBase || !newKnowledgeBaseName.trim()"
+          >
+            {{ creatingKnowledgeBase ? '正在创建…' : '创建知识库' }}
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 </template>

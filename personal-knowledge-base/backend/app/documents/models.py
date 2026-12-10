@@ -9,6 +9,16 @@ class Base(DeclarativeBase):
     pass
 
 
+class KnowledgeBase(Base):
+    __tablename__ = "knowledge_bases"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    description: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    documents: Mapped[list["Document"]] = relationship(back_populates="knowledge_base")
+
+
 class Document(Base):
     __tablename__ = "documents"
 
@@ -19,6 +29,9 @@ class Document(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
     error_message: Mapped[str | None] = mapped_column(Text)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    knowledge_base_id: Mapped[str] = mapped_column(
+        ForeignKey("knowledge_bases.id", ondelete="RESTRICT"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -26,6 +39,7 @@ class Document(Base):
     versions: Mapped[list["DocumentVersion"]] = relationship(
         back_populates="document", cascade="all, delete-orphan"
     )
+    knowledge_base: Mapped[KnowledgeBase] = relationship(back_populates="documents")
 
 
 class DocumentVersion(Base):

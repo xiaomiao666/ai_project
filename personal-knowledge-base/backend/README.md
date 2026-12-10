@@ -4,7 +4,7 @@ FastAPI 单体应用，Python 3.12+，依赖由本目录 `pyproject.toml` 和 `u
 
 ## 当前状态
 
-当前包含 MySQL/Milvus 连接封装、Alembic 迁移、Milvus 集合 schema、本地文档上传/列表/详情/删除，以及 `/api/health` 和 `/api/ready`。解析、语义检索和模型调用尚未实现。
+当前包含 MySQL/Milvus 连接封装、Alembic 迁移、知识库列表与创建 API、本地文档上传/列表/详情/删除，以及 `/api/health` 和 `/api/ready`。文档关联 MySQL 中的知识库；原文件保存在配置目录。解析、语义检索和模型调用尚未实现。
 
 ## 运行
 
@@ -25,4 +25,7 @@ uv run uvicorn app.main:app --reload
 - `GET /api/health` 只检查进程存活，不连接依赖。
 - `GET /api/ready` 试连 MySQL 和 Milvus，失败返回 `degraded` 和依赖状态；不会初始化依赖。
 - 上传支持 `.docx`、`.md`、`.pdf`，默认最大 20 MiB。文件内容暂不解析，状态为 `pending`。
+- `GET/POST /api/knowledge-bases` 用于列出和创建知识库；文档上传可传 `knowledge_base_id`，列表可用相同参数限定知识库。
 - 本地文件目录由 `FILES_DIR` 指定；API 不接收路径。
+
+第二阶段知识库迁移 `0002_knowledge_bases` 新增知识库表，并把现有文档关联到默认“个人知识库”。升级：`uv run alembic upgrade head`。回滚到上一版：`uv run alembic downgrade 0001_document_library`；回滚会删除知识库分类和关联字段，但不删除原始文档、文档记录或文件。不要回滚到 `base`，第一版迁移的 downgrade 会删除文档业务表及其中数据。

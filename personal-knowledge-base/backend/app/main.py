@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.documents import router as documents_router
 from app.api.health import router as health_router
+from app.api.knowledge_bases import router as knowledge_bases_router
 from app.core.config import get_settings
 from app.infrastructure.database import dispose_database
 
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type"],
     )
     application.include_router(health_router, prefix="/api")
+    application.include_router(knowledge_bases_router, prefix="/api")
     application.include_router(documents_router, prefix="/api")
     return application
 

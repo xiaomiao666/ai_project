@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.documents.models import Document, DocumentVersion, ImportJob
+from app.documents.models import Document, DocumentVersion, ImportJob, KnowledgeBase
 from app.documents.storage import ALLOWED_EXTENSIONS, store_upload
 from app.infrastructure.database import get_session
 
@@ -14,6 +14,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 
 class DocumentOut(BaseModel):
     id: str
+    knowledge_base_id: str
     title: str
     filename: str
     file_type: str
@@ -26,6 +27,7 @@ class DocumentOut(BaseModel):
 def serialize(document: Document) -> dict:
     return {
         "id": document.id,
+        "knowledge_base_id": document.knowledge_base_id,
         "title": document.title,
         "filename": document.filename,
         "file_type": document.file_type,
@@ -40,9 +42,20 @@ def serialize(document: Document) -> dict:
 async def upload_document(
     request: Request,
     file: UploadFile = File(...),
+    knowledge_base_id: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
 ):
     settings = request.app.state.settings
+    if knowledge_base_id is None:
+        default_library = await session.scalar(
+            select(KnowledgeBase).where(KnowledgeBase.name == "个人知识库")
+        )
+        if default_library is None:
+            raise HTTPException(status_code=503, detail="知识库尚未初始化，请先执行数据库迁移")
+        knowledge_base_id = default_library.id
+    elif await session.get(KnowledgeBase, knowledge_base_id) is None:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
     key, size, digest = await store_upload(file, settings)
     filename = Path(file.filename or "document").name
     suffix = Path(filename).suffix.lower()
@@ -52,6 +65,7 @@ async def upload_document(
         file_type=ALLOWED_EXTENSIONS[suffix],
         size_bytes=size,
         status="pending",
+        knowledge_base_id=knowledge_base_id,
     )
     document.versions.append(DocumentVersion(version_number=1, sha256=digest, storage_key=key))
     try:
@@ -68,8 +82,13 @@ async def upload_document(
 
 
 @router.get("", response_model=list[DocumentOut])
-async def list_documents(session: AsyncSession = Depends(get_session)):
-    result = await session.scalars(select(Document).order_by(Document.created_at.desc()))
+async def list_documents(
+    knowledge_base_id: str | None = None, session: AsyncSession = Depends(get_session)
+):
+    statement = select(Document).order_by(Document.created_at.desc())
+    if knowledge_base_id is not None:
+        statement = statement.where(Document.knowledge_base_id == knowledge_base_id)
+    result = await session.scalars(statement)
     return [serialize(doc) for doc in result]
 
 
