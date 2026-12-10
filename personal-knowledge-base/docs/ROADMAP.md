@@ -30,7 +30,7 @@
 
 ## 第三阶段：解析与基础索引（已完成基础实现）
 
-- 提取三种格式的文本，保留 Markdown 标题/段落、DOCX 段落序号和 PDF 页码。
+- 提取三种格式的文本，保留 Markdown 标题层级上下文/段落、DOCX 段落序号和 PDF 页码。
 - 将文本切为有序片段，在 MySQL 保存片段和定位信息。
 - 使用阿里云百炼 `text-embedding-v4`（1024 维），从服务端调用，将向量及 `knowledge_base_id` 写入单个 Milvus Collection。
 - 失败可重试；重复导入不产生无法清理的重复片段。
@@ -42,7 +42,7 @@
 ## 第四阶段：语义检索与对话（当前）
 
 - 使用阿里云百炼 `qwen3.8-max` 生成回答；查询 Embedding 复用 `text-embedding-v4`。
-- 实现查询 Embedding、按 `knowledge_base_id` 过滤的 Milvus 向量相似度和基础 Top-K 检索。
+- 实现查询 Embedding、按 `knowledge_base_id` 过滤的 Milvus 向量相似度和 Top-10 检索。
 - 将命中文档片段交给模型生成回答，回答附来源文档及位置。
 - 证据不足时明确拒答，不用模型常识补全知识库事实。
 - 完成对话框、来源卡片和跳转到文档位置的前端流程。

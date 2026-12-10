@@ -82,7 +82,7 @@ async def ask(
             vector=query_vector,
             knowledge_base_id=knowledge_base.id,
             settings=settings,
-            limit=5,
+            limit=10,
         )
     except Exception as error:
         raise HTTPException(

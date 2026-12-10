@@ -13,7 +13,7 @@ MVP 提供一个单用户本地知识工作台：管理文档，导入 Word（`.
 - 业务数据：MySQL，保存知识库、文档与知识库关联、导入状态、文本片段及引用定位元数据。
 - 向量检索：Milvus，保存 Embedding 向量及稳定的 chunk/document/version 关联字段。
 - 原始文件：本地文件系统；通过配置指定存储根目录。
-- 文档解析：DOCX、Markdown、文字型 PDF。扫描件 OCR 暂不支持。
+- 文档解析：DOCX、Markdown、文字型 PDF。Markdown 片段正文带有所属标题层级上下文，标题定位信息仍保留；扫描件 OCR 暂不支持。
 - 语义检索：问题使用阿里云百炼 `text-embedding-v4` 生成 1024 维向量，在 Milvus 中按当前知识库 ID 过滤召回片段。
 - 对话模型：经服务端调用阿里云百炼兼容 OpenAI Chat Completions 的 `qwen3.8-max`，生成附带片段来源的回答。
 - 配置：环境变量注入；API 密钥不得提交仓库或返回给前端。

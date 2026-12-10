@@ -44,17 +44,19 @@ def extract_units(path: Path, file_type: str) -> list[TextUnit]:
         ]
     elif file_type == "markdown":
         text = path.read_text(encoding="utf-8-sig")
-        heading = ""
+        headings: list[tuple[int, str]] = []
         units = []
         block: list[str] = []
         block_start = 1
 
         def flush_block() -> None:
             if block:
+                heading_path = " > ".join(title for _, title in headings)
+                content = "\n".join(block)
                 units.append(
                     TextUnit(
-                        "\n".join(block),
-                        {"line": block_start, "heading": heading or None},
+                        f"{heading_path}\n{content}" if heading_path else content,
+                        {"line": block_start, "heading": heading_path or None},
                     )
                 )
                 block.clear()
@@ -64,9 +66,17 @@ def extract_units(path: Path, file_type: str) -> list[TextUnit]:
             if not stripped:
                 flush_block()
                 continue
+            if stripped.replace(" ", "") in {"---", "***", "___"}:
+                flush_block()
+                continue
             if stripped.startswith("#"):
                 flush_block()
-                heading = stripped.lstrip("# ").strip()
+                level = len(stripped) - len(stripped.lstrip("#"))
+                heading = stripped[level:].strip()
+                headings = [(depth, title) for depth, title in headings if depth < level]
+                if heading:
+                    headings.append((level, heading))
+                continue
             if not block:
                 block_start = number
             block.append(stripped)
