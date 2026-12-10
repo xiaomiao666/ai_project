@@ -14,6 +14,25 @@ interface DocumentItem {
   created_at: string | null
 }
 
+interface ChunkSource {
+  page?: number
+  paragraph?: number
+  line?: number
+  heading?: string | null
+  part?: number
+}
+
+interface ChunkLocator extends ChunkSource {
+  sources?: ChunkSource[]
+}
+
+interface DocumentChunk {
+  id: string
+  ordinal: number
+  text: string
+  locator: ChunkLocator | null
+}
+
 interface KnowledgeBaseItem {
   id: string
   name: string
@@ -35,6 +54,10 @@ const previewObjectUrl = ref('')
 const previewText = ref('')
 const previewLoading = ref(false)
 const previewError = ref('')
+const chunkDocument = ref<DocumentItem | null>(null)
+const documentChunks = ref<DocumentChunk[]>([])
+const chunksLoading = ref(false)
+const chunksError = ref('')
 const loading = ref(false)
 const uploading = ref(false)
 const backendUnavailable = ref(false)
@@ -198,6 +221,57 @@ async function openPreview(document: DocumentItem) {
   } finally {
     previewLoading.value = false
   }
+}
+
+function closeChunkDetails() {
+  chunkDocument.value = null
+  documentChunks.value = []
+  chunksError.value = ''
+  chunksLoading.value = false
+}
+
+async function openChunkDetails(document: DocumentItem) {
+  openActionMenuId.value = null
+  chunkDocument.value = document
+  documentChunks.value = []
+  chunksError.value = ''
+  chunksLoading.value = true
+  try {
+    const params = new URLSearchParams({ knowledge_base_id: document.knowledge_base_id })
+    const response = await fetch(
+      `${apiBase}/documents/${document.id}/chunks?${params.toString()}`,
+    )
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? `读取切分详情失败（HTTP ${response.status}）。`)
+    documentChunks.value = result as DocumentChunk[]
+  } catch (reason) {
+    chunksError.value = reason instanceof Error ? reason.message : '读取切分详情失败。'
+  } finally {
+    chunksLoading.value = false
+  }
+}
+
+function chunkLocation(chunk: DocumentChunk) {
+  const sources: ChunkSource[] = chunk.locator?.sources ?? (chunk.locator ? [chunk.locator] : [])
+  if (!sources.length) return '未记录原文位置'
+  const values = (items: number[]) => {
+    const unique = [...new Set(items)]
+    const visible = unique.slice(0, 4).join('、')
+    return unique.length > 4 ? `${visible} 等 ${unique.length} 处` : visible
+  }
+  const pages = sources.flatMap((source) => (source.page ? [source.page] : []))
+  if (pages.length) return `PDF 第 ${values(pages)} 页`
+  const paragraphs = sources.flatMap((source) =>
+    source.paragraph ? [source.paragraph] : [],
+  )
+  if (paragraphs.length) return `DOCX 段落 ${values(paragraphs)}`
+  const lines = sources.flatMap((source) => (source.line ? [source.line] : []))
+  const headings = [...new Set(sources.flatMap((source) => (source.heading ? [source.heading] : [])))]
+  const position = lines.length ? `Markdown 第 ${values(lines)} 行` : 'Markdown'
+  const headingLabel = headings.slice(0, 3).join(' / ')
+  return headings.length
+    ? `${headingLabel}${headings.length > 3 ? ' 等' : ''} · ${position}`
+    : position
 }
 
 function toggleActionMenu(documentId: string) {
@@ -509,6 +583,11 @@ onMounted(refresh)
                   >
                     {{ item.status === 'ready' ? '重新入库' : '入库' }}
                   </button>
+                  <button
+                    class="row-action chunks-action"
+                    :disabled="item.status !== 'ready'"
+                    @click="openChunkDetails(item)"
+                  >切分详情</button>
                   <button class="row-action preview-action" @click="openPreview(item)">预览</button>
                   <button class="row-action delete-action" @click="remove(item)">删除</button>
                 </div>
@@ -527,6 +606,9 @@ onMounted(refresh)
                     @click="ingest(item)"
                   >
                     {{ item.status === 'ready' ? '重新入库' : '入库' }}
+                  </button>
+                  <button :disabled="item.status !== 'ready'" @click="openChunkDetails(item)">
+                    切分详情
                   </button>
                   <button @click="openPreview(item)">预览</button>
                   <button class="delete-menu-action" @click="remove(item)">删除</button>
@@ -654,6 +736,52 @@ onMounted(refresh)
           ></iframe>
           <pre v-else-if="previewText" class="text-preview">{{ previewText }}</pre>
           <div v-else class="preview-message">文档没有可显示的文字内容。</div>
+        </div>
+      </section>
+    </div>
+
+    <div
+      v-if="chunkDocument"
+      class="modal-backdrop preview-backdrop"
+      tabindex="-1"
+      @click.self="closeChunkDetails"
+      @keydown.esc.window="closeChunkDetails"
+    >
+      <section
+        class="preview-dialog chunks-dialog"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`${chunkDocument.title}切分详情`"
+      >
+        <header class="preview-header">
+          <div class="file-icon" :class="chunkDocument.file_type">
+            {{ fileLabel(chunkDocument.file_type) }}
+          </div>
+          <div class="preview-heading">
+            <strong>{{ chunkDocument.title }} · 切分详情</strong>
+            <span>{{ chunkDocument.filename }} · 共 {{ documentChunks.length }} 个片段</span>
+          </div>
+          <button class="modal-close" aria-label="关闭切分详情" @click="closeChunkDetails">
+            ×
+          </button>
+        </header>
+        <div class="preview-content chunks-content">
+          <div v-if="chunksLoading" class="preview-message">正在读取片段…</div>
+          <div v-else-if="chunksError" class="preview-message preview-error">
+            {{ chunksError }}
+          </div>
+          <div v-else-if="!documentChunks.length" class="preview-message">
+            暂无切分片段，请重新入库后查看。
+          </div>
+          <div v-else class="chunks-list">
+            <article v-for="chunk in documentChunks" :key="chunk.id" class="chunk-card">
+              <header>
+                <strong>片段 {{ chunk.ordinal + 1 }}</strong>
+                <span>{{ chunkLocation(chunk) }}</span>
+              </header>
+              <pre class="chunk-text">{{ chunk.text }}</pre>
+            </article>
+          </div>
         </div>
       </section>
     </div>

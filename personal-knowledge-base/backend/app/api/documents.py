@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 
@@ -27,6 +28,13 @@ class DocumentOut(BaseModel):
     error_message: str | None
     size_bytes: int
     created_at: str | None
+
+
+class ChunkOut(BaseModel):
+    id: str
+    ordinal: int
+    text: str
+    locator: dict | None
 
 
 def serialize(document: Document) -> dict:
@@ -103,6 +111,35 @@ async def get_document(document_id: str, session: AsyncSession = Depends(get_ses
     if document is None:
         raise HTTPException(status_code=404, detail="文档不存在")
     return serialize(document)
+
+
+@router.get("/{document_id}/chunks", response_model=list[ChunkOut])
+async def list_document_chunks(
+    document_id: str,
+    knowledge_base_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    document = await session.scalar(
+        select(Document.id).where(
+            Document.id == document_id,
+            Document.knowledge_base_id == knowledge_base_id,
+        )
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="当前知识库中找不到该文档")
+
+    chunks = await session.scalars(
+        select(Chunk).where(Chunk.document_id == document_id).order_by(Chunk.ordinal)
+    )
+    return [
+        {
+            "id": chunk.id,
+            "ordinal": chunk.ordinal,
+            "text": chunk.text,
+            "locator": json.loads(chunk.locator_json) if chunk.locator_json else None,
+        }
+        for chunk in chunks
+    ]
 
 
 @router.post("/{document_id}/ingest", response_model=DocumentOut)
