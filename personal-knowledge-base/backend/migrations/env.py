@@ -4,6 +4,7 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from app.chat import models as chat_models  # noqa: F401
 from app.core.config import get_settings
 from app.documents.models import Base
 from app.infrastructure.database import mysql_url
