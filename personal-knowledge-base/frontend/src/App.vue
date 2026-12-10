@@ -40,6 +40,7 @@ const uploading = ref(false)
 const backendUnavailable = ref(false)
 const query = ref('')
 const activeFilter = ref('全部')
+const openActionMenuId = ref<string | null>(null)
 const notice = ref('')
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/api'
 const filters = ['全部', 'PDF', 'DOCX', 'Markdown']
@@ -172,6 +173,7 @@ function closePreview() {
 }
 
 async function openPreview(document: DocumentItem) {
+  openActionMenuId.value = null
   closePreview()
   previewDocument.value = document
   previewLoading.value = true
@@ -195,6 +197,15 @@ async function openPreview(document: DocumentItem) {
   } finally {
     previewLoading.value = false
   }
+}
+
+function toggleActionMenu(documentId: string) {
+  openActionMenuId.value = openActionMenuId.value === documentId ? null : documentId
+}
+
+function showIngestNotice(document: DocumentItem) {
+  openActionMenuId.value = null
+  notice.value = `「${document.title}」的解析与索引功能尚未启用，目前无法开始入库。`
 }
 
 async function upload(event: Event) {
@@ -235,6 +246,7 @@ async function upload(event: Event) {
 
 async function remove(document: DocumentItem) {
   if (!window.confirm(`确定删除「${document.title}」吗？`)) return
+  openActionMenuId.value = null
   try {
     const response = await fetch(`${apiBase}/documents/${document.id}`, { method: 'DELETE' })
     if (!response.ok) throw new Error('删除失败。')
@@ -459,15 +471,32 @@ onMounted(refresh)
                       ? '等待处理'
                       : item.status
                 }}</span
-              ><span class="date-cell">{{ item.created_at?.slice(0, 10) }}</span
-              ><button
-                class="more-button"
-                :aria-label="`删除${item.title}`"
-                title="删除文档"
-                @click="remove(item)"
-              >
-                ···
-              </button>
+              ><span class="date-cell">{{ item.created_at?.slice(0, 10) }}</span>
+              <div class="doc-actions">
+                <div class="primary-doc-actions">
+                  <button class="row-action ingest-action" @click="showIngestNotice(item)">
+                    {{ item.status === 'ready' ? '重新入库' : '入库' }}
+                  </button>
+                  <button class="row-action preview-action" @click="openPreview(item)">预览</button>
+                  <button class="row-action delete-action" @click="remove(item)">删除</button>
+                </div>
+                <button
+                  class="row-more-button"
+                  :aria-label="`更多操作：${item.title}`"
+                  :aria-expanded="openActionMenuId === item.id"
+                  title="更多操作"
+                  @click.stop="toggleActionMenu(item.id)"
+                >
+                  ⋯
+                </button>
+                <div v-if="openActionMenuId === item.id" class="doc-action-menu" @click.stop>
+                  <button @click="showIngestNotice(item)">
+                    {{ item.status === 'ready' ? '重新入库' : '入库' }}
+                  </button>
+                  <button @click="openPreview(item)">预览</button>
+                  <button class="delete-menu-action" @click="remove(item)">删除</button>
+                </div>
+              </div>
             </article>
           </div>
           <div class="table-footer">
