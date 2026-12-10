@@ -8,9 +8,9 @@
 
 - 前端：Vue 3、TypeScript、Vite。
 - 后端：Python 3.12+、FastAPI。
-- 计划中的数据层：MySQL 保存业务元数据，Milvus 保存向量，本地目录保存原始文件。
-- 计划中的语义检索：Embedding + Milvus 向量相似度检索。
-- 模型 API 的提供商、模型和 Embedding 选型将在对应阶段确定。
+- 数据层：MySQL 保存文档、导入任务和片段定位；Milvus 保存向量及知识库过滤字段；本地目录保存原始文件。
+- 基础索引：文档入库时使用阿里云百炼 `text-embedding-v4` 生成 1024 维向量。
+- 对话模型 API 尚未配置，语义检索与问答仍在后续阶段。
 - 服务按请求访问 MySQL/Milvus；启动与存活检查不会初始化数据库。Redis、Dramatiq 和 OSS 暂不接入。
 
 ## 目录

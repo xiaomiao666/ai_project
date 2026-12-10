@@ -4,7 +4,7 @@ FastAPI 单体应用，Python 3.12+，依赖由本目录 `pyproject.toml` 和 `u
 
 ## 当前状态
 
-当前包含 MySQL/Milvus 连接封装、Alembic 迁移、知识库列表与创建 API、本地文档上传/列表/详情/预览/删除，以及 `/api/health` 和 `/api/ready`。文档关联 MySQL 中的知识库；原文件保存在配置目录。预览 API 只按文档 ID 和知识库 ID 返回原文件，不解析或索引正文。入库解析、语义检索和模型调用尚未实现。
+当前包含 MySQL/Milvus 连接封装、Alembic 迁移、知识库列表与创建 API、本地文档上传/列表/详情/预览/删除，以及 `/api/health` 和 `/api/ready`。文档关联 MySQL 中的知识库；原文件保存在配置目录。入库按钮会同步解析 PDF、DOCX、Markdown，切分文本，调用百炼 `text-embedding-v4`（1024 维），并将正文/定位保存在 MySQL、向量及知识库过滤字段写入 Milvus。语义检索和模型回答尚未实现。
 
 ## 运行
 
@@ -24,7 +24,9 @@ uv run uvicorn app.main:app --reload
 
 - `GET /api/health` 只检查进程存活，不连接依赖。
 - `GET /api/ready` 试连 MySQL 和 Milvus，失败返回 `degraded` 和依赖状态；不会初始化依赖。
-- 上传支持 `.docx`、`.md`、`.pdf`，默认最大 20 MiB。文件内容暂不解析，状态为 `pending`。
+- 上传支持 `.docx`、`.md`、`.pdf`，默认最大 20 MiB。上传后状态为 `pending`，需要在文档操作栏点击“入库”。
+- 入库 API：`POST /api/documents/{document_id}/ingest`。需在后端 `.env` 配置 `EMBEDDING_API_KEY`；使用 `text-embedding-v4`、1024 维。解析/向量化同步执行，扫描版 PDF 暂不支持。
+- Milvus Collection 必须包含 `chunk_id`、`document_id`、`version_id`、`knowledge_base_id`、1024 维 `embedding` 字段。旧 Collection 不会自动更改；如结构不符，先备份并由操作者手动重建，服务和入库流程不会删除或初始化现有 Collection。
 - `GET/POST /api/knowledge-bases` 用于列出和创建知识库；文档上传可传 `knowledge_base_id`，列表可用相同参数限定知识库。
 - 本地文件目录由 `FILES_DIR` 指定；API 不接收路径。
 

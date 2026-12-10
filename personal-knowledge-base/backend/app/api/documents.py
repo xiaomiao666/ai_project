@@ -1,16 +1,20 @@
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
-from app.documents.models import Document, DocumentVersion, ImportJob, KnowledgeBase
+from app.documents.models import Chunk, Document, DocumentVersion, ImportJob, KnowledgeBase
 from app.documents.storage import ALLOWED_EXTENSIONS, store_upload
+from app.indexing.ingestion import delete_document_vectors, index_document
 from app.infrastructure.database import get_session
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+logger = logging.getLogger(__name__)
 
 
 class DocumentOut(BaseModel):
@@ -101,6 +105,109 @@ async def get_document(document_id: str, session: AsyncSession = Depends(get_ses
     return serialize(document)
 
 
+@router.post("/{document_id}/ingest", response_model=DocumentOut)
+async def ingest_document(
+    document_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    from sqlalchemy.orm import selectinload
+
+    document = await session.scalar(
+        select(Document).options(selectinload(Document.versions)).where(Document.id == document_id)
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    if document.status == "processing":
+        raise HTTPException(status_code=409, detail="文档正在入库，请稍后重试")
+    if not document.versions:
+        raise HTTPException(status_code=409, detail="文档没有可处理的文件版本")
+
+    version = max(document.versions, key=lambda item: item.version_number)
+    job = await session.scalar(
+        select(ImportJob)
+        .where(ImportJob.document_id == document.id, ImportJob.status == "pending")
+        .order_by(ImportJob.created_at.desc())
+        .limit(1)
+    )
+    if job is None:
+        job = ImportJob(document_id=document.id, status="processing")
+        session.add(job)
+    else:
+        job.status = "processing"
+        job.error_message = None
+    document.status = "processing"
+    document.error_message = None
+    await session.commit()
+
+    settings = request.app.state.settings
+    file_path = settings.files_dir / Path(version.storage_key).name
+    try:
+        chunks = await run_in_threadpool(
+            index_document,
+            path=file_path,
+            file_type=document.file_type,
+            document_id=document.id,
+            version_id=version.id,
+            knowledge_base_id=document.knowledge_base_id,
+            settings=settings,
+        )
+        old_ids = (
+            list(
+                await session.scalars(
+                    select(Chunk.id).where(
+                        Chunk.document_id == document.id,
+                        Chunk.id.not_in([chunk.id for chunk in chunks]),
+                    )
+                )
+            )
+            if chunks
+            else list(
+                await session.scalars(select(Chunk.id).where(Chunk.document_id == document.id))
+            )
+        )
+        await session.execute(delete(Chunk).where(Chunk.document_id == document.id))
+        session.add_all(
+            [
+                Chunk(
+                    id=chunk.id,
+                    document_id=document.id,
+                    version_id=version.id,
+                    ordinal=ordinal,
+                    text=chunk.text,
+                    locator_json=chunk.locator_json,
+                )
+                for ordinal, chunk in enumerate(chunks)
+            ]
+        )
+        document.status = "ready"
+        document.error_message = None
+        job.status = "ready"
+        job.error_message = None
+        await session.commit()
+        if old_ids:
+            from app.indexing.ingestion import delete_chunk_vectors
+
+            try:
+                await run_in_threadpool(delete_chunk_vectors, old_ids, settings)
+            except Exception:
+                logger.warning("Could not remove stale Milvus vectors for document %s", document.id)
+        await session.refresh(document)
+        return serialize(document)
+    except Exception as error:
+        await session.rollback()
+        failed_document = await session.get(Document, document_id)
+        failed_job = await session.get(ImportJob, job.id)
+        if failed_document is not None:
+            failed_document.status = "failed"
+            failed_document.error_message = str(error)[:2000]
+        if failed_job is not None:
+            failed_job.status = "failed"
+            failed_job.error_message = str(error)[:2000]
+        await session.commit()
+        raise HTTPException(status_code=502, detail=str(error)[:1000]) from error
+
+
 @router.get("/{document_id}/preview")
 async def preview_document(
     document_id: str,
@@ -150,6 +257,12 @@ async def delete_document(
     if document is None:
         raise HTTPException(status_code=404, detail="文档不存在")
     keys = [version.storage_key for version in document.versions]
+    try:
+        await run_in_threadpool(delete_document_vectors, document.id, request.app.state.settings)
+    except Exception as error:
+        raise HTTPException(
+            status_code=503, detail="无法从 Milvus 移除文档向量，请稍后重试"
+        ) from error
     await session.delete(document)
     await session.commit()
     for key in keys:

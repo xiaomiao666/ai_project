@@ -22,6 +22,7 @@ def create_collection_schema(vector_dimension: int | None = None) -> CollectionS
             FieldSchema("chunk_id", DataType.VARCHAR, is_primary=True, max_length=36),
             FieldSchema("document_id", DataType.VARCHAR, max_length=36),
             FieldSchema("version_id", DataType.VARCHAR, max_length=36),
+            FieldSchema("knowledge_base_id", DataType.VARCHAR, max_length=36),
             FieldSchema("embedding", DataType.FLOAT_VECTOR, dim=dimension),
         ],
         description="Knowledge base chunk vectors",

@@ -41,6 +41,7 @@ const backendUnavailable = ref(false)
 const query = ref('')
 const activeFilter = ref('全部')
 const openActionMenuId = ref<string | null>(null)
+const ingestingDocumentIds = ref(new Set<string>())
 const notice = ref('')
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/api'
 const filters = ['全部', 'PDF', 'DOCX', 'Markdown']
@@ -203,9 +204,34 @@ function toggleActionMenu(documentId: string) {
   openActionMenuId.value = openActionMenuId.value === documentId ? null : documentId
 }
 
-function showIngestNotice(document: DocumentItem) {
+async function ingest(document: DocumentItem) {
   openActionMenuId.value = null
-  notice.value = `「${document.title}」的解析与索引功能尚未启用，目前无法开始入库。`
+  if (ingestingDocumentIds.value.has(document.id)) return
+  ingestingDocumentIds.value.add(document.id)
+  notice.value = `正在解析并索引「${document.title}」…`
+  try {
+    const response = await fetch(`${apiBase}/documents/${document.id}/ingest`, { method: 'POST' })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? `入库失败（HTTP ${response.status}）。`)
+    const updated = result as DocumentItem
+    documents.value = documents.value.map((item) => (item.id === updated.id ? updated : item))
+    notice.value = `「${document.title}」已完成入库。`
+  } catch (reason) {
+    try {
+      const response = await fetch(`${apiBase}/documents/${document.id}`)
+      if (response.ok) {
+        const updated = (await response.json()) as DocumentItem
+        documents.value = documents.value.map((item) => (item.id === updated.id ? updated : item))
+      }
+    } catch {
+      // Keep the original ingestion error visible.
+    }
+    notice.value = reason instanceof Error ? reason.message : '文档入库失败。'
+  } finally {
+    const active = new Set(ingestingDocumentIds.value)
+    active.delete(document.id)
+    ingestingDocumentIds.value = active
+  }
 }
 
 async function upload(event: Event) {
@@ -469,12 +495,18 @@ onMounted(refresh)
                     ? '导入失败'
                     : item.status === 'pending'
                       ? '等待处理'
+                      : item.status === 'processing'
+                        ? '处理中'
                       : item.status
                 }}</span
               ><span class="date-cell">{{ item.created_at?.slice(0, 10) }}</span>
               <div class="doc-actions">
                 <div class="primary-doc-actions">
-                  <button class="row-action ingest-action" @click="showIngestNotice(item)">
+                  <button
+                    class="row-action ingest-action"
+                    :disabled="ingestingDocumentIds.has(item.id) || item.status === 'processing'"
+                    @click="ingest(item)"
+                  >
                     {{ item.status === 'ready' ? '重新入库' : '入库' }}
                   </button>
                   <button class="row-action preview-action" @click="openPreview(item)">预览</button>
@@ -490,7 +522,10 @@ onMounted(refresh)
                   ⋯
                 </button>
                 <div v-if="openActionMenuId === item.id" class="doc-action-menu" @click.stop>
-                  <button @click="showIngestNotice(item)">
+                  <button
+                    :disabled="ingestingDocumentIds.has(item.id) || item.status === 'processing'"
+                    @click="ingest(item)"
+                  >
                     {{ item.status === 'ready' ? '重新入库' : '入库' }}
                   </button>
                   <button @click="openPreview(item)">预览</button>

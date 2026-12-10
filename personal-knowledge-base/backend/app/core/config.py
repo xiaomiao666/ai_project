@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     milvus_collection: str = "my_knowledge"
     milvus_token: str = ""
     milvus_secure: bool = False
-    milvus_vector_dimension: int = 1536
+    milvus_vector_dimension: int = 1024
     upload_max_bytes: int = 20 * 1024 * 1024
 
     files_dir: Path = Path("./data/files")
@@ -34,9 +34,10 @@ class Settings(BaseSettings):
     chat_api_base_url: str = ""
     chat_api_key: str = ""
     chat_model: str = ""
-    embedding_api_base_url: str = ""
+    embedding_api_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     embedding_api_key: str = ""
-    embedding_model: str = ""
+    embedding_model: str = "text-embedding-v4"
+    embedding_vector_dimension: int = 1024
 
 
 @lru_cache
