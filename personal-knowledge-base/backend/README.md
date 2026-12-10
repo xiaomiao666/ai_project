@@ -26,7 +26,7 @@ uv run uvicorn app.main:app --reload
 - `GET /api/ready` 试连 MySQL 和 Milvus，失败返回 `degraded` 和依赖状态；不会初始化依赖。
 - 上传支持 `.docx`、`.md`、`.pdf`，默认最大 20 MiB。上传后状态为 `pending`，需要在文档操作栏点击“入库”。
 - 入库 API：`POST /api/documents/{document_id}/ingest`。需在后端 `.env` 配置 `EMBEDDING_API_KEY`；使用 `text-embedding-v4`、1024 维。解析/向量化同步执行，扫描版 PDF 暂不支持。
-- Milvus Collection 必须包含 `chunk_id`、`document_id`、`version_id`、`knowledge_base_id`、1024 维 `embedding` 字段。旧 Collection 不会自动更改；如结构不符，先备份并由操作者手动重建，服务和入库流程不会删除或初始化现有 Collection。
+- Milvus Collection 必须包含 `chunk_id`、`document_id`、`version_id`、`knowledge_base_id`、1024 维 `embedding` 字段及 COSINE 向量索引。`uv run python -m app.infrastructure.provision_milvus` 显式创建缺少的 Collection/索引，不会删除现有 Collection；旧 Collection 如结构不符，需先备份再由操作者手动重建。
 - `GET/POST /api/knowledge-bases` 用于列出和创建知识库；文档上传可传 `knowledge_base_id`，列表可用相同参数限定知识库。
 - 本地文件目录由 `FILES_DIR` 指定；API 不接收路径。
 

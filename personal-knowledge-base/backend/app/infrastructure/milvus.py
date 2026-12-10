@@ -39,6 +39,19 @@ def ensure_collection(client: MilvusClient | None = None) -> None:
             schema=create_collection_schema(),
             consistency_level="Strong",
         )
+    if not active_client.list_indexes(
+        collection_name=settings.milvus_collection, field_name="embedding"
+    ):
+        index_params = active_client.prepare_index_params()
+        index_params.add_index(
+            field_name="embedding",
+            index_type="AUTOINDEX",
+            metric_type="COSINE",
+        )
+        active_client.create_index(
+            collection_name=settings.milvus_collection,
+            index_params=index_params,
+        )
 
 
 def ensure_database_and_collection() -> None:
