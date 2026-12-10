@@ -4,7 +4,7 @@ FastAPI 单体应用，Python 3.12+，依赖由本目录 `pyproject.toml` 和 `u
 
 ## 当前状态
 
-当前包含 MySQL/Milvus 连接封装、Alembic 迁移、知识库列表与创建 API、本地文档上传/列表/详情/预览/删除，以及 `/api/health` 和 `/api/ready`。文档关联 MySQL 中的知识库；原文件保存在配置目录。入库按钮会同步解析 PDF、DOCX、Markdown，切分文本，调用百炼 `text-embedding-v4`（1024 维），并将正文/定位保存在 MySQL、向量及知识库过滤字段写入 Milvus。语义检索和模型回答尚未实现。
+当前包含 MySQL/Milvus 连接封装、文档与知识库管理、解析入库，以及基于当前知识库的语义问答。问答使用百炼 `text-embedding-v4` 检索片段，再调用 `qwen3.8-max` 生成带来源回答；无证据时拒答。
 
 ## 运行
 
@@ -29,6 +29,8 @@ uv run uvicorn app.main:app --reload
 - 切分详情 API：`GET /api/documents/{document_id}/chunks?knowledge_base_id=...`，只返回该知识库下文档的片段正文、序号和定位信息。
 - 文档列表/详情的 `progress` 字段用于展示当前入库进度；进度在当前 API 进程内更新，服务重启不保留瞬时进度。
 - 批量删除 API：`DELETE /api/documents/batch`，要求传入当前知识库 ID 和文档 ID 列表，单次最多 100 份。
+- 知识问答 API：`POST /api/chat/ask`，请求 `{ "knowledge_base_id": "...", "question": "..." }`。查询向量和对话模型仅在用户提问时调用；当前对话历史只保存在前端，每个问题独立检索。
+- Chat 使用 `CHAT_MODEL=qwen3.8-max`；`CHAT_API_KEY` 留空时会使用 `EMBEDDING_API_KEY`，Chat Base URL 留空时复用 Embedding Base URL。
 - Milvus Collection 必须包含 `chunk_id`、`document_id`、`version_id`、`knowledge_base_id`、1024 维 `embedding` 字段及 COSINE 向量索引。`uv run python -m app.infrastructure.provision_milvus` 显式创建缺少的 Collection/索引，不会删除现有 Collection；旧 Collection 如结构不符，需先备份再由操作者手动重建。
 - `GET/POST /api/knowledge-bases` 用于列出和创建知识库；文档上传可传 `knowledge_base_id`，列表可用相同参数限定知识库。
 - 本地文件目录由 `FILES_DIR` 指定；API 不接收路径。

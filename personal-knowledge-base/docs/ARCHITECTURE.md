@@ -14,11 +14,11 @@ MVP 提供一个单用户本地知识工作台：管理文档，导入 Word（`.
 - 向量检索：Milvus，保存 Embedding 向量及稳定的 chunk/document/version 关联字段。
 - 原始文件：本地文件系统；通过配置指定存储根目录。
 - 文档解析：DOCX、Markdown、文字型 PDF。扫描件 OCR 暂不支持。
-- 语义检索：文档入库使用阿里云百炼 `text-embedding-v4` 生成 1024 维向量并写入 Milvus；问答检索仍待实现。
-- 对话模型：经服务端配置调用兼容 OpenAI Chat Completions 的模型 API。提供商和模型待后续阶段确定。
+- 语义检索：问题使用阿里云百炼 `text-embedding-v4` 生成 1024 维向量，在 Milvus 中按当前知识库 ID 过滤召回片段。
+- 对话模型：经服务端调用阿里云百炼兼容 OpenAI Chat Completions 的 `qwen3.8-max`，生成附带片段来源的回答。
 - 配置：环境变量注入；API 密钥不得提交仓库或返回给前端。
 
-MySQL、Milvus 客户端依赖属于已选技术栈；当前阶段实现普通文档解析和向量入库，检索与模型调用暂未实现。
+MySQL、Milvus 客户端依赖属于已选技术栈；当前阶段实现文档检索和带来源的知识问答。
 
 ## 运行结构
 
@@ -45,8 +45,8 @@ Vue 只通过后端 API 访问数据；文件路径、数据库访问和模型�
 - `storage`（后续建立）：本地文件读写边界，便于未来替换为 OSS。
 - `parsing`（后续建立）：DOCX、Markdown、文字型 PDF 的文本提取和位置保留。
 - `indexing`：文本解析切片、百炼 Embedding 和 Milvus 索引状态更新。
-- `retrieval`（后续建立）：向量相似度排序、来源组装和证据不足处理。
-- `chat`（后续建立）：检索增强提示词、模型调用和带来源回答。
+- `retrieval`：知识库范围内的向量召回、来源组装和证据不足处理。
+- `chat`：检索增强提示词、模型调用和带来源回答。
 
 ### 前端
 

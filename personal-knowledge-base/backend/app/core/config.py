@@ -31,9 +31,9 @@ class Settings(BaseSettings):
 
     files_dir: Path = Path("./data/files")
 
-    chat_api_base_url: str = ""
+    chat_api_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     chat_api_key: str = ""
-    chat_model: str = ""
+    chat_model: str = "qwen3.8-max"
     embedding_api_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     embedding_api_key: str = ""
     embedding_model: str = "text-embedding-v4"

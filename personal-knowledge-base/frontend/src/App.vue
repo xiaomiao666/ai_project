@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import mammoth from 'mammoth/mammoth.browser'
 
 interface DocumentItem {
@@ -34,6 +34,27 @@ interface DocumentChunk {
   locator: ChunkLocator | null
 }
 
+interface ChatSource {
+  source_id: string
+  document_id: string
+  chunk_id: string
+  title: string
+  filename: string
+  file_type: string
+  ordinal: number
+  locator: ChunkLocator | null
+  location: string
+  excerpt: string
+  score: number
+}
+
+interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  sources: ChatSource[]
+}
+
 interface KnowledgeBaseItem {
   id: string
   name: string
@@ -59,6 +80,12 @@ const chunkDocument = ref<DocumentItem | null>(null)
 const documentChunks = ref<DocumentChunk[]>([])
 const chunksLoading = ref(false)
 const chunksError = ref('')
+const focusedChunkId = ref('')
+const chatQuestion = ref('')
+const chatMessages = ref<ChatMessage[]>([])
+const chatBusy = ref(false)
+const chatError = ref('')
+let activeChatRequest = 0
 const loading = ref(false)
 const uploading = ref(false)
 const backendUnavailable = ref(false)
@@ -114,6 +141,12 @@ const selectedCount = computed(() => selectedDocuments.value.length)
 const readyCount = computed(() => documents.value.filter((doc) => doc.status === 'ready').length)
 watch(() => [query.value, activeFilter.value, activeKnowledgeBaseId.value], () => { currentPage.value = 1 })
 watch(pageCount, (count) => { if (currentPage.value > count) currentPage.value = count })
+watch(activeKnowledgeBaseId, () => {
+  activeChatRequest += 1
+  chatBusy.value = false
+  chatMessages.value = []
+  chatError.value = ''
+})
 const todayLabel = new Intl.DateTimeFormat('en-US', {
   weekday: 'long',
   month: 'long',
@@ -259,13 +292,15 @@ async function openPreview(document: DocumentItem) {
 function closeChunkDetails() {
   chunkDocument.value = null
   documentChunks.value = []
+  focusedChunkId.value = ''
   chunksError.value = ''
   chunksLoading.value = false
 }
 
-async function openChunkDetails(document: DocumentItem) {
+async function openChunkDetails(document: DocumentItem, focusId = '') {
   openActionMenuId.value = null
   chunkDocument.value = document
+  focusedChunkId.value = focusId
   documentChunks.value = []
   chunksError.value = ''
   chunksLoading.value = true
@@ -277,6 +312,12 @@ async function openChunkDetails(document: DocumentItem) {
     const result = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(result.detail ?? `读取切分详情失败（HTTP ${response.status}）。`)
     documentChunks.value = result as DocumentChunk[]
+    if (focusId) {
+      await nextTick()
+      globalThis.document
+        .getElementById(`chunk-${focusId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
   } catch (reason) {
     chunksError.value = reason instanceof Error ? reason.message : '读取切分详情失败。'
   } finally {
@@ -305,6 +346,59 @@ function chunkLocation(chunk: DocumentChunk) {
   return headings.length
     ? `${headingLabel}${headings.length > 3 ? ' 等' : ''} · ${position}`
     : position
+}
+
+async function openSource(source: ChatSource) {
+  try {
+    const response = await fetch(`${apiBase}/documents/${source.document_id}`)
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? '来源文档已不可用。')
+    await openChunkDetails(result as DocumentItem, source.chunk_id)
+  } catch (reason) {
+    chatError.value = reason instanceof Error ? reason.message : '无法打开来源片段。'
+  }
+}
+
+function suggestQuestion(question: string) {
+  chatQuestion.value = question
+  globalThis.document.getElementById('chat-question')?.focus()
+}
+
+async function sendQuestion() {
+  const question = chatQuestion.value.trim()
+  if (!question || chatBusy.value || !activeKnowledgeBaseId.value) return
+  const knowledgeBaseId = activeKnowledgeBaseId.value
+  const requestId = ++activeChatRequest
+  const messageId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  chatMessages.value.push({ id: messageId, role: 'user', content: question, sources: [] })
+  chatQuestion.value = ''
+  chatError.value = ''
+  chatBusy.value = true
+  try {
+    const response = await fetch(`${apiBase}/chat/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        knowledge_base_id: knowledgeBaseId,
+        question,
+      }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? `问答失败（HTTP ${response.status}）。`)
+    if (requestId !== activeChatRequest || knowledgeBaseId !== activeKnowledgeBaseId.value) return
+    chatMessages.value.push({
+      id: `${messageId}-answer`,
+      role: 'assistant',
+      content: result.answer,
+      sources: result.sources as ChatSource[],
+    })
+  } catch (reason) {
+    if (requestId === activeChatRequest) {
+      chatError.value = reason instanceof Error ? reason.message : '问答服务暂不可用。'
+    }
+  } finally {
+    if (requestId === activeChatRequest) chatBusy.value = false
+  }
 }
 
 function toggleActionMenu(documentId: string) {
@@ -521,9 +615,7 @@ onMounted(refresh)
           ><span class="nav-icon">▤</span>文档库
           <span class="nav-count">{{ documents.length }}</span></a
         >
-        <a class="nav-item muted" href="#assistant" @click.prevent
-          ><span class="nav-icon">✳</span>知识问答 <span class="soon">即将开放</span></a
-        >
+        <a class="nav-item" href="#assistant"><span class="nav-icon">✳</span>知识问答</a>
       </nav>
       <div class="side-label library-switch-label">知识库</div>
       <div class="knowledge-switcher">
@@ -791,18 +883,72 @@ onMounted(refresh)
           </div>
         </section>
 
-        <section id="assistant" class="assistant-card">
-          <div class="assistant-icon">✳</div>
-          <div class="assistant-text">
-            <span class="assistant-kicker">YOUR KNOWLEDGE, IN CONVERSATION</span>
-            <h3>让知识库回答你的问题</h3>
-            <p>文档整理完成后，你可以用自然语言探索自己的知识。</p>
+        <section id="assistant" class="chat-panel">
+          <header class="chat-header">
+            <div class="assistant-icon">✳</div>
+            <div>
+              <span class="assistant-kicker">KNOWLEDGE Q&amp;A</span>
+              <h3>{{ selectedKnowledgeBase?.name ?? '知识库' }}问答</h3>
+              <p>回答只依据当前知识库中已入库的文档，并附上来源片段。</p>
+            </div>
+            <span class="chat-model-badge">Qwen3.8 Max</span>
+          </header>
+          <div class="chat-transcript" aria-live="polite">
+            <div v-if="!chatMessages.length && !chatBusy" class="chat-empty">
+              <strong>想从这份知识库中了解什么？</strong>
+              <span>可以试试这些问题</span>
+              <div class="suggested-questions">
+                <button @click="suggestQuestion('这份知识库中最重要的内容有哪些？')">
+                  这份知识库中最重要的内容有哪些？
+                </button>
+                <button @click="suggestQuestion('请总结相关文档中的关键步骤。')">
+                  请总结相关文档中的关键步骤。
+                </button>
+              </div>
+            </div>
+            <article
+              v-for="message in chatMessages"
+              :key="message.id"
+              class="chat-message"
+              :class="message.role"
+            >
+              <span class="message-role">{{ message.role === 'user' ? '你' : '知识助手' }}</span>
+              <p>{{ message.content }}</p>
+              <div v-if="message.sources.length" class="chat-sources">
+                <span class="sources-label">参考来源</span>
+                <button
+                  v-for="source in message.sources"
+                  :key="source.source_id"
+                  class="chat-source"
+                  @click="openSource(source)"
+                >
+                  <span class="source-id">{{ source.source_id }}</span>
+                  <strong>{{ source.title }}</strong>
+                  <small>{{ source.location }}</small>
+                  <span class="source-excerpt">{{ source.excerpt }}</span>
+                  <span class="source-open">查看片段 ↗</span>
+                </button>
+              </div>
+            </article>
+            <div v-if="chatBusy" class="chat-thinking"><i></i>正在检索资料并整理回答…</div>
+            <p v-if="chatError" class="chat-error">{{ chatError }}</p>
           </div>
-          <div class="assistant-preview">
-            <span>试着问问</span>
-            <div>“我最近收集了哪些关于专注的想法？” <b>↗</b></div>
-          </div>
-          <span class="coming-soon">即将开放</span>
+          <form class="chat-composer" @submit.prevent="sendQuestion">
+            <textarea
+              id="chat-question"
+              v-model="chatQuestion"
+              maxlength="2000"
+              rows="2"
+              :disabled="chatBusy || !selectedKnowledgeBase"
+              placeholder="输入关于当前知识库的问题…"
+              @keydown.ctrl.enter.prevent="sendQuestion"
+              @keydown.meta.enter.prevent="sendQuestion"
+            ></textarea>
+            <button type="submit" :disabled="chatBusy || !chatQuestion.trim()">
+              {{ chatBusy ? '检索中…' : '发送' }} <span>↑</span>
+            </button>
+          </form>
+          <p class="chat-footnote">仅根据当前选择的知识库回答；证据不足时会明确说明无法确定。</p>
         </section>
         <footer class="page-footer">
           <span>知间 <i>·</i> 为自己的知识留一盏灯</span><span>本地优先，安心使用 <b>✳</b></span>
@@ -940,7 +1086,13 @@ onMounted(refresh)
             暂无切分片段，请重新入库后查看。
           </div>
           <div v-else class="chunks-list">
-            <article v-for="chunk in documentChunks" :key="chunk.id" class="chunk-card">
+              <article
+                v-for="chunk in documentChunks"
+                :id="`chunk-${chunk.id}`"
+                :key="chunk.id"
+                class="chunk-card"
+                :class="{ focused: focusedChunkId === chunk.id }"
+              >
               <header>
                 <strong>片段 {{ chunk.ordinal + 1 }}</strong>
                 <span>{{ chunkLocation(chunk) }}</span>

@@ -25,7 +25,7 @@
 - 原始文件：本地文件系统。
 - 目标格式：DOCX、Markdown、文字型 PDF；暂不支持扫描件 OCR。
 - 语义检索：Embedding + Milvus 向量相似度检索。
-- 对话：后端调用配置的模型 API；提供商、模型和 Embedding 需在相应阶段确定。
+- 对话：后端通过阿里云百炼兼容 API 调用 `qwen3.8-max`；Embedding 使用 `text-embedding-v4`。
 - 文件暂存本地；暂不接入 Redis、Dramatiq 或 OSS。
 
 ## 工作方式
@@ -43,4 +43,4 @@
 
 ## 当前阶段限制
 
-当前推进第三阶段：普通文档解析与基础索引。允许解析 DOCX、Markdown 和文字型 PDF，生成片段、调用阿里云百炼 Embedding 并写入 Milvus；暂不实现语义检索、对话或 OCR。阶段边界以 `docs/ROADMAP.md` 为准。
+当前推进第四阶段：基于所选知识库检索文档片段并生成带来源的问答；事实回答必须以片段为依据，证据不足时明确拒答，不实现 OCR。阶段边界以 `docs/ROADMAP.md` 为准。
