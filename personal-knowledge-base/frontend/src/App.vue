@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import mammoth from 'mammoth/mammoth.browser'
 
 interface DocumentItem {
@@ -10,6 +10,7 @@ interface DocumentItem {
   file_type: string
   status: string
   error_message: string | null
+  progress: number
   size_bytes: number
   created_at: string | null
 }
@@ -65,6 +66,11 @@ const query = ref('')
 const activeFilter = ref('全部')
 const openActionMenuId = ref<string | null>(null)
 const ingestingDocumentIds = ref(new Set<string>())
+const selectedDocumentIds = ref(new Set<string>())
+const currentPage = ref(1)
+const pageSize = 10
+const newestFirst = ref(true)
+const bulkBusy = ref(false)
 const notice = ref('')
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/api'
 const filters = ['全部', 'PDF', 'DOCX', 'Markdown']
@@ -82,7 +88,32 @@ const filteredDocuments = computed(() =>
     return matchesQuery && (activeFilter.value === '全部' || doc.file_type === selectedType)
   }),
 )
+const sortedDocuments = computed(() =>
+  [...filteredDocuments.value].sort((a, b) => {
+    const left = a.created_at ? Date.parse(a.created_at) : 0
+    const right = b.created_at ? Date.parse(b.created_at) : 0
+    return newestFirst.value ? right - left : left - right
+  }),
+)
+const pageCount = computed(() => Math.max(1, Math.ceil(sortedDocuments.value.length / pageSize)))
+const pageDocuments = computed(() =>
+  sortedDocuments.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize),
+)
+const pageStart = computed(() => (sortedDocuments.value.length ? (currentPage.value - 1) * pageSize + 1 : 0))
+const pageEnd = computed(() => Math.min(currentPage.value * pageSize, sortedDocuments.value.length))
+const selectedDocuments = computed(() =>
+  documents.value.filter((doc) => selectedDocumentIds.value.has(doc.id)),
+)
+const selectablePageIds = computed(() =>
+  pageDocuments.value.filter((doc) => doc.status !== 'processing').map((doc) => doc.id),
+)
+const pageFullySelected = computed(
+  () => selectablePageIds.value.length > 0 && selectablePageIds.value.every((id) => selectedDocumentIds.value.has(id)),
+)
+const selectedCount = computed(() => selectedDocuments.value.length)
 const readyCount = computed(() => documents.value.filter((doc) => doc.status === 'ready').length)
+watch(() => [query.value, activeFilter.value, activeKnowledgeBaseId.value], () => { currentPage.value = 1 })
+watch(pageCount, (count) => { if (currentPage.value > count) currentPage.value = count })
 const todayLabel = new Intl.DateTimeFormat('en-US', {
   weekday: 'long',
   month: 'long',
@@ -129,6 +160,7 @@ async function loadDocuments(knowledgeBaseId: string) {
 
 async function selectKnowledgeBase(knowledgeBase: KnowledgeBaseItem) {
   activeKnowledgeBaseId.value = knowledgeBase.id
+  selectedDocumentIds.value = new Set()
   knowledgeBaseMenuOpen.value = false
   loading.value = true
   notice.value = ''
@@ -137,6 +169,7 @@ async function selectKnowledgeBase(knowledgeBase: KnowledgeBaseItem) {
     backendUnavailable.value = false
   } catch (reason) {
     documents.value = []
+    selectedDocumentIds.value = new Set()
     backendUnavailable.value = true
     notice.value = reason instanceof Error ? reason.message : '读取文档失败。'
   } finally {
@@ -278,18 +311,57 @@ function toggleActionMenu(documentId: string) {
   openActionMenuId.value = openActionMenuId.value === documentId ? null : documentId
 }
 
-async function ingest(document: DocumentItem) {
+function toggleDocumentSelection(documentId: string) {
+  const selected = new Set(selectedDocumentIds.value)
+  if (selected.has(documentId)) selected.delete(documentId)
+  else selected.add(documentId)
+  selectedDocumentIds.value = selected
+}
+
+function togglePageSelection() {
+  const selected = new Set(selectedDocumentIds.value)
+  if (pageFullySelected.value) selectablePageIds.value.forEach((id) => selected.delete(id))
+  else selectablePageIds.value.forEach((id) => selected.add(id))
+  selectedDocumentIds.value = selected
+}
+
+function toggleSort() {
+  newestFirst.value = !newestFirst.value
+}
+
+async function ingest(document: DocumentItem, showNotice = true): Promise<boolean> {
   openActionMenuId.value = null
-  if (ingestingDocumentIds.value.has(document.id)) return
-  ingestingDocumentIds.value.add(document.id)
-  notice.value = `正在解析并索引「${document.title}」…`
+  if (ingestingDocumentIds.value.has(document.id)) return false
+  const ingesting = new Set(ingestingDocumentIds.value)
+  ingesting.add(document.id)
+  ingestingDocumentIds.value = ingesting
+  const selected = new Set(selectedDocumentIds.value)
+  selected.delete(document.id)
+  selectedDocumentIds.value = selected
+  documents.value = documents.value.map((item) =>
+    item.id === document.id ? { ...item, status: 'processing', progress: 1 } : item,
+  )
+  if (showNotice) notice.value = `正在解析并索引「${document.title}」…`
+  let succeeded = false
+  const poll = async () => {
+    try {
+      const response = await fetch(`${apiBase}/documents/${document.id}`)
+      if (!response.ok) return
+      const updated = (await response.json()) as DocumentItem
+      documents.value = documents.value.map((item) => (item.id === updated.id ? updated : item))
+    } catch {
+      // Keep showing the last known progress while the ingest request is active.
+    }
+  }
+  const timer = window.setInterval(() => void poll(), 700)
   try {
     const response = await fetch(`${apiBase}/documents/${document.id}/ingest`, { method: 'POST' })
     const result = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(result.detail ?? `入库失败（HTTP ${response.status}）。`)
     const updated = result as DocumentItem
     documents.value = documents.value.map((item) => (item.id === updated.id ? updated : item))
-    notice.value = `「${document.title}」已完成入库。`
+    succeeded = true
+    if (showNotice) notice.value = `「${document.title}」已完成入库。`
   } catch (reason) {
     try {
       const response = await fetch(`${apiBase}/documents/${document.id}`)
@@ -300,11 +372,68 @@ async function ingest(document: DocumentItem) {
     } catch {
       // Keep the original ingestion error visible.
     }
-    notice.value = reason instanceof Error ? reason.message : '文档入库失败。'
+    if (showNotice) notice.value = reason instanceof Error ? reason.message : '文档入库失败。'
   } finally {
+    window.clearInterval(timer)
     const active = new Set(ingestingDocumentIds.value)
     active.delete(document.id)
     ingestingDocumentIds.value = active
+  }
+  return succeeded
+}
+
+async function ingestSelected() {
+  if (bulkBusy.value) return
+  const targets = selectedDocuments.value.filter((document) => document.status !== 'processing')
+  if (!targets.length) return
+  if (targets.length > 100) {
+    notice.value = '一次最多批量处理 100 份文档。'
+    return
+  }
+  bulkBusy.value = true
+  const failures: string[] = []
+  for (const [index, document] of targets.entries()) {
+    notice.value = `正在批量入库 ${index + 1}/${targets.length}：${document.title}`
+    if (!(await ingest(document, false))) failures.push(document.title)
+  }
+  selectedDocumentIds.value = new Set()
+  notice.value = failures.length
+    ? `批量处理完成，${targets.length - failures.length} 份成功，${failures.length} 份失败：${failures.join('、')}`
+    : `批量处理完成，${targets.length} 份文档已入库。`
+  bulkBusy.value = false
+}
+
+async function deleteSelected() {
+  if (bulkBusy.value || !selectedDocuments.value.length) return
+  const targets = [...selectedDocuments.value]
+  if (targets.length > 100) {
+    notice.value = '一次最多批量删除 100 份文档。'
+    return
+  }
+  if (!window.confirm(`确定删除选中的 ${targets.length} 份文档吗？`)) return
+  bulkBusy.value = true
+  try {
+    const response = await fetch(`${apiBase}/documents/batch`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        knowledge_base_id: activeKnowledgeBaseId.value,
+        document_ids: targets.map((document) => document.id),
+      }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.detail ?? '批量删除失败。')
+    const ids = new Set(targets.map((document) => document.id))
+    documents.value = documents.value.filter((document) => !ids.has(document.id))
+    selectedDocumentIds.value = new Set()
+    const currentLibrary = selectedKnowledgeBase.value
+    if (currentLibrary)
+      currentLibrary.document_count = Math.max(0, currentLibrary.document_count - result.deleted_count)
+    notice.value = `已删除 ${result.deleted_count} 份文档。`
+  } catch (reason) {
+    notice.value = reason instanceof Error ? reason.message : '批量删除失败。'
+  } finally {
+    bulkBusy.value = false
   }
 }
 
@@ -327,6 +456,7 @@ async function upload(event: Event) {
     }
     const document = (await response.json()) as DocumentItem
     documents.value.unshift(document)
+    currentPage.value = 1
     const currentLibrary = selectedKnowledgeBase.value
     if (currentLibrary) currentLibrary.document_count += 1
     backendUnavailable.value = false
@@ -351,6 +481,9 @@ async function remove(document: DocumentItem) {
     const response = await fetch(`${apiBase}/documents/${document.id}`, { method: 'DELETE' })
     if (!response.ok) throw new Error('删除失败。')
     documents.value = documents.value.filter((item) => item.id !== document.id)
+    const selected = new Set(selectedDocumentIds.value)
+    selected.delete(document.id)
+    selectedDocumentIds.value = selected
     const currentLibrary = selectedKnowledgeBase.value
     if (currentLibrary)
       currentLibrary.document_count = Math.max(0, currentLibrary.document_count - 1)
@@ -521,7 +654,26 @@ onMounted(refresh)
                 {{ filter }}
               </button>
             </div>
-            <button class="sort-button" title="按最近添加排序">↕ <span>最近添加</span></button>
+            <button class="sort-button" @click="toggleSort">
+              {{ newestFirst ? '↓' : '↑' }} <span>{{ newestFirst ? '最近添加' : '最早添加' }}</span>
+            </button>
+          </div>
+          <div class="selection-toolbar">
+            <button :disabled="!selectablePageIds.length" @click="togglePageSelection">
+              {{ pageFullySelected ? '取消本页选择' : '选择本页' }}
+            </button>
+            <div v-if="selectedCount" class="bulk-actions">
+              <span>已选 {{ selectedCount }} 份</span>
+              <button :disabled="bulkBusy" @click="ingestSelected">
+                {{ bulkBusy ? '批量处理中…' : '批量入库 / 重新入库' }}
+              </button>
+              <button class="bulk-delete" :disabled="bulkBusy" @click="deleteSelected">
+                批量删除
+              </button>
+              <button class="clear-selection" :disabled="bulkBusy" @click="selectedDocumentIds = new Set()">
+                取消选择
+              </button>
+            </div>
           </div>
           <p v-if="notice" class="notice" :class="{ demo: backendUnavailable }">
             <span>{{ backendUnavailable ? 'ⓘ' : '✓' }}</span>{{ notice
@@ -540,29 +692,31 @@ onMounted(refresh)
             <div class="table-header">
               <span>名称</span><span>类型</span><span>状态</span><span>添加日期</span><span></span>
             </div>
-            <article v-for="item in filteredDocuments" :key="item.id" class="doc-row">
-              <div
-                class="doc-name doc-name-clickable"
-                role="button"
-                tabindex="0"
-                :aria-label="`预览${item.title}`"
-                @click="openPreview(item)"
-                @keydown.enter.prevent="openPreview(item)"
-                @keydown.space.prevent="openPreview(item)"
-              >
-                <div class="file-icon" :class="item.file_type">{{ fileLabel(item.file_type) }}</div>
-                <div class="doc-copy">
-                  <strong>{{ item.title }}</strong><span
-                    >{{ item.filename }} <i>·</i> {{ sizeLabel(item.size_bytes) }}</span
-                  >
-                </div>
+            <article v-for="item in pageDocuments" :key="item.id" class="doc-row">
+              <div class="doc-name">
+                <input
+                  class="row-select"
+                  type="checkbox"
+                  :aria-label="`选择${item.title}`"
+                  :checked="selectedDocumentIds.has(item.id)"
+                  :disabled="item.status === 'processing' || bulkBusy"
+                  @change="toggleDocumentSelection(item.id)"
+                />
+                <button class="doc-name-preview" :aria-label="`预览${item.title}`" @click="openPreview(item)">
+                  <div class="file-icon" :class="item.file_type">{{ fileLabel(item.file_type) }}</div>
+                  <div class="doc-copy">
+                    <strong>{{ item.title }}</strong><span
+                      >{{ item.filename }} <i>·</i> {{ sizeLabel(item.size_bytes) }}</span
+                    >
+                  </div>
+                </button>
               </div>
               <span class="category"
                 ><i
                   :class="`dot dot-${Math.max(0, filters.slice(1).indexOf(fileLabel(item.file_type)))}`"
                 ></i
                 >{{ fileLabel(item.file_type) }}</span
-              ><span class="status-tag" :class="item.status === 'ready' ? 'done' : 'pending'"
+              ><div class="status-cell"><span class="status-tag" :class="item.status === 'ready' ? 'done' : 'pending'"
                 ><i></i
                 >{{
                   item.error_message
@@ -572,13 +726,13 @@ onMounted(refresh)
                       : item.status === 'processing'
                         ? '处理中'
                       : item.status
-                }}</span
+                }}</span><div v-if="item.status === 'processing'" class="ingest-progress" :aria-label="`入库进度 ${item.progress}%`"><i :style="{ width: `${item.progress}%` }"></i></div><small v-if="item.status === 'processing'" class="progress-label">{{ item.progress }}%</small></div
               ><span class="date-cell">{{ item.created_at?.slice(0, 10) }}</span>
               <div class="doc-actions">
                 <div class="primary-doc-actions">
                   <button
                     class="row-action ingest-action"
-                    :disabled="ingestingDocumentIds.has(item.id) || item.status === 'processing'"
+                    :disabled="bulkBusy || ingestingDocumentIds.has(item.id) || item.status === 'processing'"
                     @click="ingest(item)"
                   >
                     {{ item.status === 'ready' ? '重新入库' : '入库' }}
@@ -589,7 +743,11 @@ onMounted(refresh)
                     @click="openChunkDetails(item)"
                   >切分详情</button>
                   <button class="row-action preview-action" @click="openPreview(item)">预览</button>
-                  <button class="row-action delete-action" @click="remove(item)">删除</button>
+                  <button
+                    class="row-action delete-action"
+                    :disabled="bulkBusy || item.status === 'processing'"
+                    @click="remove(item)"
+                  >删除</button>
                 </div>
                 <button
                   class="row-more-button"
@@ -602,7 +760,7 @@ onMounted(refresh)
                 </button>
                 <div v-if="openActionMenuId === item.id" class="doc-action-menu" @click.stop>
                   <button
-                    :disabled="ingestingDocumentIds.has(item.id) || item.status === 'processing'"
+                    :disabled="bulkBusy || ingestingDocumentIds.has(item.id) || item.status === 'processing'"
                     @click="ingest(item)"
                   >
                     {{ item.status === 'ready' ? '重新入库' : '入库' }}
@@ -611,15 +769,23 @@ onMounted(refresh)
                     切分详情
                   </button>
                   <button @click="openPreview(item)">预览</button>
-                  <button class="delete-menu-action" @click="remove(item)">删除</button>
+                  <button
+                    class="delete-menu-action"
+                    :disabled="bulkBusy || item.status === 'processing'"
+                    @click="remove(item)"
+                  >删除</button>
                 </div>
               </div>
             </article>
           </div>
           <div class="table-footer">
-            <span
-              >显示 <b>{{ filteredDocuments.length }}</b> 份文档</span
-            ><span class="footer-hint"
+            <span>显示 <b>{{ pageStart }}–{{ pageEnd }}</b> / {{ sortedDocuments.length }} 份文档</span>
+            <div v-if="pageCount > 1" class="pagination-controls">
+              <button :disabled="currentPage === 1" @click="currentPage--">上一页</button>
+              <span>{{ currentPage }} / {{ pageCount }}</span>
+              <button :disabled="currentPage === pageCount" @click="currentPage++">下一页</button>
+            </div>
+            <span class="footer-hint"
               >支持 DOCX、Markdown、文字型 PDF <span>·</span> 单个文件最大 20 MB</span
             >
           </div>

@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid5
@@ -97,7 +98,11 @@ def split_units(units: list[TextUnit], version_id: str) -> list[PreparedChunk]:
     return chunks
 
 
-def embed_chunks(texts: list[str], settings: Settings) -> list[list[float]]:
+def embed_chunks(
+    texts: list[str],
+    settings: Settings,
+    progress_callback: Callable[[int], None] | None = None,
+) -> list[list[float]]:
     if not settings.embedding_api_key:
         raise RuntimeError("尚未配置阿里云百炼 API Key（EMBEDDING_API_KEY）")
     if not settings.embedding_model or settings.embedding_model != "text-embedding-v4":
@@ -123,6 +128,8 @@ def embed_chunks(texts: list[str], settings: Settings) -> list[list[float]]:
         )
         ordered = sorted(response.data, key=lambda item: item.index)
         vectors.extend(item.embedding for item in ordered)
+        if progress_callback:
+            progress_callback(10 + min(80, int(80 * len(vectors) / len(texts))))
     return vectors
 
 
@@ -150,16 +157,21 @@ def index_document(
     version_id: str,
     knowledge_base_id: str,
     settings: Settings,
+    progress_callback: Callable[[int], None] | None = None,
 ) -> list[PreparedChunk]:
     units = extract_units(path, file_type)
     if not units:
         raise ValueError("文档中没有提取到可入库的文字；扫描版 PDF 暂不支持")
     chunks = split_units(units, version_id)
+    if progress_callback:
+        progress_callback(5)
     client = get_milvus_client()
     if not client.has_collection(settings.milvus_collection):
         raise RuntimeError("Milvus Collection 不存在，请先按配置显式创建 Collection")
     validate_collection(client, settings.milvus_collection, settings.milvus_vector_dimension)
-    vectors = embed_chunks([chunk.text for chunk in chunks], settings)
+    if progress_callback:
+        progress_callback(10)
+    vectors = embed_chunks([chunk.text for chunk in chunks], settings, progress_callback)
     if len(vectors) != len(chunks):
         raise RuntimeError("Embedding 返回的向量数量不正确")
 
@@ -174,6 +186,8 @@ def index_document(
         for chunk, vector in zip(chunks, vectors, strict=True)
     ]
     client.upsert(collection_name=settings.milvus_collection, data=entities)
+    if progress_callback:
+        progress_callback(98)
     return chunks
 
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +16,7 @@ from app.infrastructure.database import get_session
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 logger = logging.getLogger(__name__)
+INGEST_PROGRESS: dict[str, int] = {}
 
 
 class DocumentOut(BaseModel):
@@ -26,6 +27,7 @@ class DocumentOut(BaseModel):
     file_type: str
     status: str
     error_message: str | None
+    progress: int
     size_bytes: int
     created_at: str | None
 
@@ -37,6 +39,11 @@ class ChunkOut(BaseModel):
     locator: dict | None
 
 
+class BatchDeleteIn(BaseModel):
+    knowledge_base_id: str
+    document_ids: list[str] = Field(min_length=1, max_length=100)
+
+
 def serialize(document: Document) -> dict:
     return {
         "id": document.id,
@@ -46,6 +53,7 @@ def serialize(document: Document) -> dict:
         "file_type": document.file_type,
         "status": document.status,
         "error_message": document.error_message,
+        "progress": 100 if document.status == "ready" else INGEST_PROGRESS.get(document.id, 0),
         "size_bytes": document.size_bytes,
         "created_at": document.created_at.isoformat() if document.created_at else None,
     }
@@ -176,6 +184,7 @@ async def ingest_document(
     document.status = "processing"
     document.error_message = None
     await session.commit()
+    INGEST_PROGRESS[document.id] = 1
 
     settings = request.app.state.settings
     file_path = settings.files_dir / Path(version.storage_key).name
@@ -188,6 +197,7 @@ async def ingest_document(
             version_id=version.id,
             knowledge_base_id=document.knowledge_base_id,
             settings=settings,
+            progress_callback=lambda value: INGEST_PROGRESS.__setitem__(document.id, value),
         )
         old_ids = (
             list(
@@ -222,6 +232,7 @@ async def ingest_document(
         job.status = "ready"
         job.error_message = None
         await session.commit()
+        INGEST_PROGRESS.pop(document.id, None)
         if old_ids:
             from app.indexing.ingestion import delete_chunk_vectors
 
@@ -233,6 +244,7 @@ async def ingest_document(
         return serialize(document)
     except Exception as error:
         await session.rollback()
+        INGEST_PROGRESS.pop(document.id, None)
         failed_document = await session.get(Document, document_id)
         failed_job = await session.get(ImportJob, job.id)
         if failed_document is not None:
@@ -243,6 +255,48 @@ async def ingest_document(
             failed_job.error_message = str(error)[:2000]
         await session.commit()
         raise HTTPException(status_code=502, detail=str(error)[:1000]) from error
+
+
+@router.delete("/batch")
+async def delete_documents_batch(
+    payload: BatchDeleteIn,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    from sqlalchemy.orm import selectinload
+
+    document_ids = list(dict.fromkeys(payload.document_ids))
+    documents = list(
+        await session.scalars(
+            select(Document)
+            .options(selectinload(Document.versions))
+            .where(
+                Document.id.in_(document_ids),
+                Document.knowledge_base_id == payload.knowledge_base_id,
+            )
+        )
+    )
+    if len(documents) != len(document_ids):
+        raise HTTPException(status_code=404, detail="部分文档不存在或不属于当前知识库")
+    if any(document.status == "processing" for document in documents):
+        raise HTTPException(status_code=409, detail="正在入库的文档不能批量删除")
+
+    try:
+        for document in documents:
+            await run_in_threadpool(
+                delete_document_vectors, document.id, request.app.state.settings
+            )
+    except Exception as error:
+        raise HTTPException(status_code=503, detail="Milvus 清理失败，文档未删除") from error
+
+    file_keys = [version.storage_key for document in documents for version in document.versions]
+    for document in documents:
+        INGEST_PROGRESS.pop(document.id, None)
+        await session.delete(document)
+    await session.commit()
+    for key in file_keys:
+        (request.app.state.settings.files_dir / Path(key).name).unlink(missing_ok=True)
+    return {"deleted_count": len(documents)}
 
 
 @router.get("/{document_id}/preview")
@@ -293,6 +347,8 @@ async def delete_document(
     )
     if document is None:
         raise HTTPException(status_code=404, detail="文档不存在")
+    if document.status == "processing":
+        raise HTTPException(status_code=409, detail="正在入库的文档不能删除")
     keys = [version.storage_key for version in document.versions]
     try:
         await run_in_threadpool(delete_document_vectors, document.id, request.app.state.settings)
